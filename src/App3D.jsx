@@ -176,6 +176,30 @@ function originAxisSnap(pos, tol, from) {
   return { x: 0, y: from ? from.y : pos.y, axis: 'y' }
 }
 
+// Point-to-line dimension (2026-11-22): the line whose MIDDLE part is under pos
+// (not near its ends — those are point picks) and the foot of the square from
+// `from` onto it, or null. `sel` = pick distance in sketch px.
+function dimLineTarget(lines, pos, from, sel) {
+  let best = null, bestD = sel
+  for (const l of lines) {
+    if (!l.id || l.ghostRef || l.style === 'axis') continue
+    const dx = l.x2 - l.x1, dy = l.y2 - l.y1, L2 = dx * dx + dy * dy
+    if (L2 < 1e-9) continue
+    // the first point sits on this line's end → it isn't a gap to measure
+    if (Math.hypot(l.x1 - from.x, l.y1 - from.y) < 2 || Math.hypot(l.x2 - from.x, l.y2 - from.y) < 2) continue
+    const t = ((pos.x - l.x1) * dx + (pos.y - l.y1) * dy) / L2
+    if (t < 0 || t > 1) continue
+    const d = Math.hypot(pos.x - l.x1 - dx * t, pos.y - l.y1 - dy * t)
+    if (d >= bestD) continue
+    if (Math.hypot(pos.x - l.x1, pos.y - l.y1) < sel * 2 || Math.hypot(pos.x - l.x2, pos.y - l.y2) < sel * 2) continue
+    const tf = ((from.x - l.x1) * dx + (from.y - l.y1) * dy) / L2
+    const foot = { x: l.x1 + dx * tf, y: l.y1 + dy * tf }
+    if (Math.hypot(foot.x - from.x, foot.y - from.y) < 1) continue
+    bestD = d; best = { lineId: l.id, x: foot.x, y: foot.y }
+  }
+  return best
+}
+
 // A horizontal / vertical sketch dimension ({kind:'ortho', x1..y2, orient, pos})
 // as its three pieces — two extension lines, then the dimension line.
 function orthoDimSegs(v) {
@@ -2538,7 +2562,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       const c=Math.cos(f.ang),s=Math.sin(f.ang),dx=(pt.x-f.x)*sc,dy=(pt.y-f.y)*sc
       const lx=c*dx+s*dy-f.x0,ly=-s*dx+c*dy
       const hw=(v.linked?dimText(v).length:9)*3.1+4
-      if (Math.abs(lx)>hw||ly<-19||ly>6) return
+      if (Math.abs(lx)>hw||ly<-20||ly>9) return
       const d=Math.hypot(lx/hw*10,ly+8)
       if (d<bestD){bestD=d;best=i}
     })
@@ -3299,7 +3323,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           chip('aligned', 'Aligned', 'Straight from one point to the other'),
         ],
         hint: step === 1 ? 'Click a line’s middle to size it, a circle or arc for its size, or a point to start a distance. Click a dimension’s number to change it, its padlock to lock or unlock it.'
-          : step === 2 ? 'Click the second point (or near the origin or an axis to measure to it).'
+          : step === 2 ? 'Click the second point, the middle of a line to measure square to it, or near the origin or an axis.'
           : dimOrient === 'auto' ? 'Drag up/down for a horizontal size or sideways for a vertical one, then click where it sits.'
           : 'Move out to where the dimension should sit, then click.',
         onStepBack: id => {
@@ -4523,7 +4547,9 @@ const App3D = forwardRef(function App3D(props, ref) {
       const p1=dimToolPts[0]
       // Near an origin axis the end drops perpendicular onto it, like the click will
       const ax=originAxisSnap(mousePos,SELECT_DIST*1.5/zoomRef.scale,p1)
-      const ex=ax?ax.x:mousePos.x,ey=ax?ax.y:mousePos.y
+      // Over a line's middle: square to that line (point-to-line)
+      const lt=ax?null:dimLineTarget(lines,mousePos,p1,SELECT_DIST/zoomRef.scale)
+      const ex=ax?ax.x:lt?lt.x:mousePos.x,ey=ax?ax.y:lt?lt.y:mousePos.y
       if(Math.hypot(ex-p1.x,ey-p1.y)>1) setDimToolPreview({kind:'linear',x1:p1.x,y1:p1.y,x2:ex,y2:ey,offset:0})
     } else if (dimToolStep===2){
       // Got p1+p2, set offset distance
@@ -4531,7 +4557,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       // Horizontal / vertical (an origin axis forces the one square to it; a
       // line's middle click stays its length unless H or V is picked).
       const forced=(p1.axis==='y'||p2.axis==='y')?'h':(p1.axis==='x'||p2.axis==='x')?'v':null
-      const mode=forced||(p1.lineLen&&dimOrient==='auto'?'aligned':dimOrient)
+      const mode=forced||(p2.lineId?'aligned':p1.lineLen&&dimOrient==='auto'?'aligned':dimOrient)
       if (mode!=='aligned'){
         const o=orthoDimFromPoints(p1,p2,mousePos,mode==='auto'?null:mode)
         setDimToolPreview({kind:'ortho',x1:p1.x,y1:p1.y,x2:p2.x,y2:p2.y,orient:o.orient,pos:o.pos})
@@ -4544,7 +4570,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       const offset=(mousePos.x-p1.x)*nx+(mousePos.y-p1.y)*ny
       setDimToolPreview({kind:'linear',x1:p1.x,y1:p1.y,x2:p2.x,y2:p2.y,offset})
     }
-  },[tool,mousePos,dimToolStep,dimToolPts,dimOrient,circles,arcs])
+  },[tool,mousePos,dimToolStep,dimToolPts,dimOrient,circles,arcs,lines])
 
   // Join tool hover — find nearest line/spline endpoint within snap distance
   useEffect(()=>{
@@ -14251,7 +14277,9 @@ const App3D = forwardRef(function App3D(props, ref) {
         }
         setDimToolPts([pt]);setDimToolStep(1)
       } else if (dimToolStep===1){
-        setDimToolPts([dimToolPts[0],pt]);setDimToolStep(2)
+        // A line's middle (not an end): measure square to the line.
+        const lt=(!snap||snap.type==='midpoint'||snap.type==='online')&&!axisPt?dimLineTarget(lines,raw,dimToolPts[0],SELECT_DIST/zoomRef.scale):null
+        setDimToolPts([dimToolPts[0],lt||pt]);setDimToolStep(2)
       } else if (dimToolStep===2&&dimToolPreview){
         commit(snapshot())
         // Linked to the geometry when both ends sit on it (Session 5) — then it
@@ -14259,6 +14287,7 @@ const App3D = forwardRef(function App3D(props, ref) {
         const p=dimToolPreview
         const [q1,q2]=dimToolPts
         const opts=p.kind==='ortho'?{orient:p.orient,pos:p.pos}:{}
+        if (q2?.lineId) opts.line2=q2.lineId
         if (q1?.axis) opts.axis1=q1.axis
         if (q2?.axis) opts.axis2=q2.axis
         const link=linkTwoPointDim({x:p.x1,y:p.y1},{x:p.x2,y:p.y2},p.offset||0,{lines,circles,arcs,splines},opts)

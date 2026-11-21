@@ -15,6 +15,8 @@
 //                                               measures only across / up-down; offset is then
 //                                               where the dimension line sits, from point a
 //                                               (y for h, x for v). No orient = aligned.
+//                                               b = {id, end:'line'} (2026-11-22): square
+//                                               to that LINE (point-to-line); a is the point.
 //   {kind:'dia',  circleId, angle}               a circle's diameter
 //   {kind:'rad',  arcId, angle}                  an arc's radius
 // `ref: true` = UNLOCKED (measure only — grey, open padlock). No ref = LOCKED
@@ -25,7 +27,7 @@
 // kept as they were and are reference only.
 // A line with a DRIVING length dimension is locked (lockedLineIds): a dimension
 // edit slides it whole instead of stretching it.
-import { resizeLineFollowingCorners, moveCornerFollowing, defaultFixedEnd, CORNER_JOIN_TOL } from './selectMath.js'
+import { resizeLineFollowingCorners, moveCornerFollowing, moveLineFollowing, defaultFixedEnd, CORNER_JOIN_TOL } from './selectMath.js'
 
 const PX_PER_MM = 2
 export const DIM_TOL_MM = 0.001
@@ -55,6 +57,15 @@ const byId = (arr, id) => { const i = arr.findIndex(e => e.id === id); return i 
 
 export function refPoint(ref, geo, other = null) {
   if (!ref) return null
+  if (ref.end === 'line') {
+    // The foot of the square from `other` onto the line (the line runs on past its ends).
+    const l = byId(geo.lines, ref.id)
+    if (!l || !other) return null
+    const dx = l.e.x2 - l.e.x1, dy = l.e.y2 - l.e.y1, L2 = dx * dx + dy * dy
+    if (L2 < 1e-12) return null
+    const t = ((other.x - l.e.x1) * dx + (other.y - l.e.y1) * dy) / L2
+    return { x: l.e.x1 + dx * t, y: l.e.y1 + dy * t }
+  }
   if (ref.id === 'origin') {
     if (ref.end === 'x') return other ? { x: other.x, y: 0 } : null
     if (ref.end === 'y') return other ? { x: 0, y: other.y } : null
@@ -86,8 +97,14 @@ export function pointRefAt(pt, geo, tol = CORNER_JOIN_TOL * 1.5) {
 // opts: {orient:'h'|'v', pos} for a horizontal / vertical dimension (pos =
 // where its line sits, sketch px); {axis1, axis2} = 'origin' | 'x' | 'y' when
 // that point was picked on the origin / an origin axis (originAxisSnap).
+// opts.line2 = a line id: the second pick was a line's middle → point-to-line.
 export function linkTwoPointDim(p1, p2, offset, geo, opts = {}) {
   const axisRef = ax => ax === 'origin' ? { id: 'origin', end: 'o' } : ax === 'x' ? { id: 'origin', end: 'x' } : ax === 'y' ? { id: 'origin', end: 'y' } : null
+  if (opts.line2) {
+    const a = opts.axis1 === 'origin' ? axisRef('origin') : opts.axis1 ? null : pointRefAt(p1, geo)
+    if (!a || a.id === opts.line2) return null
+    return { kind: 'dist', a, b: { id: opts.line2, end: 'line' }, offset }
+  }
   let orient = opts.orient || null
   // To an axis the size is always square to it.
   if (opts.axis1 === 'y' || opts.axis2 === 'y') orient = 'h'
@@ -130,6 +147,7 @@ export function linkTwoPointDim(p1, p2, offset, geo, opts = {}) {
 function resolvePair(dim, geo) {
   const oa = dim.a?.id === 'origin', ob = dim.b?.id === 'origin'
   if (oa && ob) return [null, null]
+  if (oa && dim.b?.end === 'line') { const a = refPoint(dim.a, geo); return [a, refPoint(dim.b, geo, a)] }
   if (oa) { const b = refPoint(dim.b, geo); return [b && refPoint(dim.a, geo, b), b] }
   const a = refPoint(dim.a, geo)
   return [a, a && refPoint(dim.b, geo, a)]
@@ -205,6 +223,12 @@ export function dimLabelPoint(v) {
 }
 
 const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= CORNER_JOIN_TOL
+// Distance from (x, y) to line segment l.
+function segDist(x, y, l) {
+  const dx = l.x2 - l.x1, dy = l.y2 - l.y1, L2 = dx * dx + dy * dy
+  const t = L2 < 1e-12 ? 0 : Math.max(0, Math.min(1, ((x - l.x1) * dx + (y - l.y1) * dy) / L2))
+  return Math.hypot(x - l.x1 - dx * t, y - l.y1 - dy * t)
+}
 const arcEnds = a => [{ x: a.cx + Math.cos(a.startAngle) * a.r, y: a.cy + Math.sin(a.startAngle) * a.r },
   { x: a.cx + Math.cos(a.endAngle) * a.r, y: a.cy + Math.sin(a.endAngle) * a.r }]
 
@@ -277,7 +301,11 @@ export function applyDimValue(dim, valueMm, geo, locked = null, flip = false) {
     const [pa, pb] = resolvePair(dim, geo)
     if (!pa || !pb) return { error: 'Something this measured has gone.' }
     // The origin never moves; otherwise the point nearer the origin stays.
-    const aFixed = dim.a.id === 'origin' ? true : dim.b.id === 'origin' ? false : (Math.hypot(pa.x, pa.y) <= Math.hypot(pb.x, pb.y)) !== flip
+    // (point-to-line: the line's nearest point to the origin is what's compared)
+    const toLine = dim.b.end === 'line'
+    let bNear = Math.hypot(pb.x, pb.y)
+    if (toLine) { const l = byId(geo.lines, dim.b.id); if (l) bNear = segDist(0, 0, l.e) }
+    const aFixed = dim.a.id === 'origin' ? true : dim.b.id === 'origin' ? false : (Math.hypot(pa.x, pa.y) <= bNear) !== flip
     const F = aFixed ? pa : pb, M = aFixed ? pb : pa, mRef = aFixed ? dim.b : dim.a
     let d
     if (dim.orient) {
@@ -288,9 +316,17 @@ export function applyDimValue(dim, valueMm, geo, locked = null, flip = false) {
       d = c === 'x' ? { x: dir * (v - cur), y: 0 } : { x: 0, y: dir * (v - cur) }
     } else {
       const cur = Math.hypot(pb.x - pa.x, pb.y - pa.y)
-      if (cur < 1e-9) return { error: 'Those two points are on top of each other.' }
+      if (cur < 1e-9) return { error: toLine ? 'That point is on the line.' : 'Those two points are on top of each other.' }
       // The other point moves along the line between them.
       d = { x: (M.x - F.x) / cur * (v - cur), y: (M.y - F.y) / cur * (v - cur) }
+    }
+    if (mRef.end === 'line') {
+      // The whole line slides square to itself; the shape follows from both ends.
+      const l = byId(geo.lines, mRef.id)
+      if (!l) return { error: 'The line this measured has gone.' }
+      const res = moveLineFollowing(geo.lines, geo.arcs, geo.splines, l.i, d, [F], rigid)
+      if (res.refused) return { error: 'That change would have to move the point too.' }
+      return { lines: res.lines, circles: geo.circles, arcs: res.arcs, splines: res.splines }
     }
     if (mRef.end === 'c') {
       const c = byId(geo.circles, mRef.id)

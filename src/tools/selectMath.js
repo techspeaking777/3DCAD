@@ -414,6 +414,18 @@ export function moveCornerFollowing(lines, arcs, splines, P, d, fixedPts = [], s
   return spreadCornerMove(lines, arcs, splines, outL, outA, outS, [{ p: P, d }], fixedPts, new Set(), skipArcs, null, rigid)
 }
 
+// A whole line moves by d (a point-to-line dimension slides the line square to
+// itself) and the shape follows from both its ends. Returns {lines, arcs, splines} or {refused}.
+export function moveLineFollowing(lines, arcs, splines, idx, d, fixedPts = [], rigid = null) {
+  const outL = lines.map(x => ({ ...x }))
+  const outA = arcs.map(a => ({ ...a }))
+  const outS = splines.map(s => (Array.isArray(s.points) ? { ...s, points: s.points.map(p => ({ ...p })) } : s))
+  const l = lines[idx]
+  outL[idx].x1 += d.x; outL[idx].y1 += d.y; outL[idx].x2 += d.x; outL[idx].y2 += d.y
+  return spreadCornerMove(lines, arcs, splines, outL, outA, outS,
+    [{ p: { x: l.x1, y: l.y1 }, d }, { p: { x: l.x2, y: l.y2 }, d }], fixedPts, new Set([idx]), null, null, rigid)
+}
+
 // The shared walk: each queued {p, d} moves whatever meets at p (see the rules above).
 function spreadCornerMove(lines, arcs, splines, outL, outA, outS, queue, fixedPts, doneLines, doneArcs = null, skipSplines = null, rigid = null) {
   const near = (a, b) => Math.hypot(a.x - b.x, a.y - b.y) <= CORNER_JOIN_TOL

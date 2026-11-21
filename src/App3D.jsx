@@ -208,6 +208,48 @@ function drawOrthoDim(ctx, v, sc, txt) {
   ctx.restore()
 }
 
+// Where a dimension's number sits (same maths as the drawing code): its centre,
+// the text angle and the number's own x offset (screen px) — for the padlock.
+function dimTextFrame(v) {
+  if (v.kind === 'linear') {
+    const dx = v.x2 - v.x1, dy = v.y2 - v.y1, len = Math.hypot(dx, dy)
+    if (len < 1) return null
+    const ux = dx / len, uy = dy / len, off = v.offset || 0
+    let ang = Math.atan2(uy, ux); if (ang > Math.PI / 2 || ang < -Math.PI / 2) ang += Math.PI
+    return { x: (v.x1 + v.x2) / 2 - uy * off, y: (v.y1 + v.y2) / 2 + ux * off, ang, x0: 0 }
+  }
+  if (v.kind === 'ortho') {
+    const dl = orthoDimSegs(v)[2]
+    return { x: (dl[0] + dl[2]) / 2, y: (dl[1] + dl[3]) / 2, ang: v.orient === 'v' ? -Math.PI / 2 : 0, x0: 0 }
+  }
+  if (v.kind === 'diameter' || v.kind === 'radius') {
+    let a = v.angle; const flip = a > Math.PI / 2 || a < -Math.PI / 2; if (flip) a += Math.PI
+    return { x: v.cx, y: v.cy, ang: a, x0: v.kind === 'radius' ? (v.r / 2) * (flip ? -1 : 1) : 0 }
+  }
+  return null
+}
+// The padlock just after a linked dimension's number (sketch px), or null.
+function dimLockPoint(v, sc) {
+  if (!v.linked || v.broken) return null
+  const f = dimTextFrame(v); if (!f) return null
+  const lx = f.x0 + dimText(v).length * 3.1 + 10, ly = -8
+  const c = Math.cos(f.ang), s = Math.sin(f.ang)
+  return { x: f.x + (c * lx - s * ly) / sc, y: f.y + (s * lx + c * ly) / sc }
+}
+// Closed padlock = locked (driving), open = unlocked (reference).
+function drawDimLock(ctx, v, sc, color) {
+  const p = dimLockPoint(v, sc); if (!p) return
+  ctx.save(); ctx.translate(p.x, p.y); ctx.scale(1 / sc, 1 / sc); ctx.setLineDash([])
+  ctx.lineWidth = 1.5; ctx.strokeStyle = color; ctx.fillStyle = color
+  ctx.beginPath()
+  if (v.driving) { ctx.moveTo(-2.7, -1); ctx.lineTo(-2.7, -3); ctx.arc(0, -3, 2.7, Math.PI, 0); ctx.lineTo(2.7, -1) }
+  else { ctx.moveTo(-2.7, -1); ctx.lineTo(-2.7, -5); ctx.arc(0, -5, 2.7, Math.PI, 0); ctx.lineTo(2.7, -4) }
+  ctx.stroke()
+  if (v.driving) ctx.fillRect(-4.2, -1.2, 8.4, 6.6)
+  else { ctx.lineWidth = 1.3; ctx.strokeRect(-3.7, -0.7, 7.4, 5.6) }
+  ctx.restore()
+}
+
 // Unit world normal an extrude grows along ('front'), per sketch plane — the same
 // table the depth drag and the snap use (XZ's is -Y, see planeExtrudeDirection).
 function extrudeNormal(planeId, facePlane) {
@@ -2485,11 +2527,38 @@ const App3D = forwardRef(function App3D(props, ref) {
   // shape the drawing and hit-test code uses — same order as `dims`.
   const viewDims=useMemo(()=>dims.map(d=>resolveDim(d,{lines,circles,arcs,splines})),[dims,lines,circles,arcs,splines])
   // The dimension whose number is under sketch point pt (index), or -1.
+  // The whole number counts (it sits just above its line), plus the line under it.
   function dimLabelAt(pt){
-    const r=16/zoomRef.scale
-    let best=-1,bestD=r
-    viewDims.forEach((v,i)=>{const q=dimLabelPoint(v);if(!q)return;const d=Math.hypot(q.x-pt.x,q.y-pt.y);if(d<bestD){bestD=d;best=i}})
+    const sc=zoomRef.scale
+    let best=-1,bestD=Infinity
+    viewDims.forEach((v,i)=>{
+      const f=dimTextFrame(v)
+      if (!f){const q=dimLabelPoint(v);if(!q)return;const d=Math.hypot(q.x-pt.x,q.y-pt.y)*sc;if(d<16&&d<bestD){bestD=d;best=i}return}
+      // into the number's own frame (screen px; text centre at (x0, -8))
+      const c=Math.cos(f.ang),s=Math.sin(f.ang),dx=(pt.x-f.x)*sc,dy=(pt.y-f.y)*sc
+      const lx=c*dx+s*dy-f.x0,ly=-s*dx+c*dy
+      const hw=(v.linked?dimText(v).length:9)*3.1+4
+      if (Math.abs(lx)>hw||ly<-19||ly>6) return
+      const d=Math.hypot(lx/hw*10,ly+8)
+      if (d<bestD){bestD=d;best=i}
+    })
     return best
+  }
+  // The dimension whose padlock is under sketch point pt (index), or -1.
+  function dimLockAt(pt){
+    const sc=zoomRef.scale
+    let best=-1,bestD=9/sc
+    viewDims.forEach((v,i)=>{const q=dimLockPoint(v,sc);if(!q)return;const d=Math.hypot(q.x-pt.x,q.y-pt.y);if(d<bestD){bestD=d;best=i}})
+    return best
+  }
+  // Click the padlock: locked (driving) ↔ unlocked (reference, just measures).
+  function toggleDimLock(idx){
+    const d=dims[idx];if(!d)return
+    if (d.ref&&dims.some((o,i)=>i!==idx&&!o.ref&&sameMeasure(o,d))){
+      setCadError('Another locked dimension already sets that size — unlock that one first.');setTimeout(()=>setCadError(null),6000);return
+    }
+    commit(snapshot())
+    setDims(ds=>ds.map((x,i)=>i===idx?{...x,ref:d.ref?undefined:true}:x))
   }
   function openDimEdit(idx){
     const v=viewDims[idx]
@@ -2504,21 +2573,15 @@ const App3D = forwardRef(function App3D(props, ref) {
     const dim=dims[ed.idx];if(!dim){setDimEdit(null);return}
     const linked=dim.kind==='len'||dim.kind==='dist'||dim.kind==='dia'||dim.kind==='rad'
     if (!linked){setDimEdit(null);return}
-    // Driving / reference switch
-    if (!!dim.ref!==ed.ref){
-      if (!ed.ref&&dims.some((o,i)=>i!==ed.idx&&!o.ref&&sameMeasure(o,dim))){
-        setCadError('Another dimension already sets that size — this one stays a reference.');setTimeout(()=>setCadError(null),6000);return
-      }
-      commit(snapshot())
-      setDims(ds=>ds.map((d,i)=>i===ed.idx?{...d,ref:ed.ref||undefined}:d))
-      setDimEdit(null);return
-    }
-    if (dim.ref){setDimEdit(null);return}
     const val=parseFloat(ed.input)
     const geo={lines,circles,arcs,splines}
     const cur=resolveDim(dim,geo).valueMm
     if (!(val>0)){setCadError('Type a size bigger than 0.');setTimeout(()=>setCadError(null),5000);return}
     if (Math.abs(val-cur)<1e-6){setDimEdit(null);return}
+    // Typing a size into an UNLOCKED dimension locks it at that size (Solid Edge).
+    if (dim.ref&&dims.some((o,i)=>i!==ed.idx&&!o.ref&&sameMeasure(o,dim))){
+      setCadError('Another locked dimension already sets that size — change that one instead.');setTimeout(()=>setCadError(null),6000);return
+    }
     // Lines with a driving length dimension slide whole instead of stretching.
     // The end nearest the origin stays put — unless that would change another
     // dimension, then the other end stays put instead.
@@ -2533,11 +2596,12 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (clash){
       setCadError(clash.self
         ? "That size can't be reached with the shape the way it is."
-        : `That clashes with the ${clash.valueMm.toFixed(2)} mm dimension — change that one, or make one of them a reference.`)
+        : `That clashes with the locked ${clash.valueMm.toFixed(2)} mm dimension — change that one, or unlock one of them (click its padlock).`)
       setTimeout(()=>setCadError(null),7000);return
     }
     commit(snapshot())
     setLines(res.lines);setCircles(res.circles);setArcs(res.arcs);if(res.splines!==splines)setSplines(res.splines)
+    if (dim.ref) setDims(ds=>ds.map((d,i)=>i===ed.idx?{...d,ref:undefined}:d))
     setDimEdit(null)
   }
 
@@ -2743,28 +2807,29 @@ const App3D = forwardRef(function App3D(props, ref) {
         ],
         hint: "This dimension isn't attached to the sketch, so it can only be read. Place a new one on line ends, a circle or the origin to change the size.",
       }
+      const unlocked = !!dims[dimEdit.idx]?.ref
       return {
         op, color, steps: [{ id: 1, label: 'Change size' }], currentStep: 1,
         action: [
           { node: (
-            <div style={field(color)} title={dimEdit.ref ? 'A reference only measures' : 'Type the new size, then Enter'}>
+            <div style={field(color)} title="Type the new size, then Enter">
               {label('SIZE')}
-              <input key={dimEdit.stamp} autoFocus value={dimEdit.input} disabled={dimEdit.ref}
+              <input key={dimEdit.stamp} autoFocus value={dimEdit.input}
                 onChange={e => { if (/^[0-9.]*$/.test(e.target.value)) setDimEdit(d => ({ ...d, input: e.target.value })) }}
                 onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') applyDimEdit(); if (e.key === 'Escape') setDimEdit(null) }}
                 onFocus={e => e.target.select()}
-                style={{ ...inputStyle(false, 56), color: dimEdit.ref ? '#777' : '#dce8ff' }}/>
+                style={inputStyle(false, 56)}/>
               {unit('mm')}
             </div>
           ) },
-          { label: 'Driving', enabled: true, active: !dimEdit.ref, title: 'Typing a size moves the sketch (blue)', onClick: () => setDimEdit(d => ({ ...d, ref: false })) },
-          { label: 'Reference', enabled: true, active: dimEdit.ref, title: 'Only measures (grey, in brackets)', onClick: () => setDimEdit(d => ({ ...d, ref: true })) },
+          { label: unlocked ? '🔓 Unlocked' : '🔒 Locked', enabled: true, active: !unlocked,
+            title: unlocked ? 'It just measures — click to lock it at this size' : 'It holds its size — click to unlock it (it then just measures)',
+            onClick: () => toggleDimLock(dimEdit.idx) },
           { label: '✓ Apply', enabled: true, title: 'Use it (Enter)', onClick: applyDimEdit },
           { label: '✕', enabled: true, title: 'Close (Esc)', onClick: () => setDimEdit(null) },
         ],
-        hint: (dimEdit.ref !== !!dims[dimEdit.idx]?.ref) ? 'Apply saves the Driving / Reference switch.'
-          : dimEdit.ref ? 'A reference only measures — pick Driving to type a size.'
-          : 'Type the new size and press Enter — the sketch follows. The point nearest the origin stays put; lines with a blue length dimension keep their length and slide.',
+        hint: unlocked ? 'Unlocked — it just measures. Type a size to lock it at that size, or click the padlock to lock it as it is.'
+          : 'Type the new size and press Enter — the sketch follows. Other locked sizes are kept: a line with a locked length slides instead of stretching.',
       }
     }
     // Move | Copy (or Rotate | Copy) plus the number of copies.
@@ -3210,7 +3275,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       return {
         op: 'SELECT', color,
         steps: [{ id: 1, label: n ? 'Picked' : 'Pick' }], currentStep: 1,
-        hint: !n ? 'Click or drag a box to pick. Drag a corner to move it. Click a dimension’s number to change it.'
+        hint: !n ? 'Click or drag a box to pick. Drag a corner to move it. Click a dimension’s number to change it, its padlock to lock or unlock it.'
           : spline ? 'Drag a point to reshape the curve, double-click it to add a point, Delete removes the picked point.'
           : `${n} picked — type a new size and press Enter (click a dot on the shape to choose what stays put), drag the handles, or press Delete. Esc lets go.`,
         action: actions,
@@ -3233,7 +3298,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           chip('v', 'V', 'Always vertical — measures only up and down'),
           chip('aligned', 'Aligned', 'Straight from one point to the other'),
         ],
-        hint: step === 1 ? 'Click a line’s middle to size it, a circle or arc for its size, or a point to start a distance. Click a dimension’s number to change it.'
+        hint: step === 1 ? 'Click a line’s middle to size it, a circle or arc for its size, or a point to start a distance. Click a dimension’s number to change it, its padlock to lock or unlock it.'
           : step === 2 ? 'Click the second point (or near the origin or an axis to measure to it).'
           : dimOrient === 'auto' ? 'Drag up/down for a horizontal size or sideways for a vertical one, then click where it sits.'
           : 'Move out to where the dimension should sit, then click.',
@@ -5413,6 +5478,8 @@ const App3D = forwardRef(function App3D(props, ref) {
         const txt=dim.text||(dim.linked?dimText(dim):'R'+pxToMm(r).toFixed(2)+' mm')
         ctx.save();ctx.translate(cx,cy);ctx.scale(1/sc,1/sc);let a=angle;if(a>Math.PI/2||a<-Math.PI/2)a+=Math.PI;ctx.rotate(a);ctx.font=`${FS*sc}px sans-serif`;ctx.textAlign='center';ctx.textBaseline='bottom';ctx.fillText(txt,(r/2*sc/sc)*(a===angle?1:-1),-3);ctx.restore()
       }
+      // The padlock: click it to lock / unlock (linked dimensions only).
+      drawDimLock(ctx,dim,sc,dimColor)
       ctx.restore()
     })
 
@@ -14096,6 +14163,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       // off; the double-click itself (handleDoubleClick) does the real work.
       if (e.detail>1) return
       // A dimension's number: type a new size into it (Session 5).
+      {const lk=dimLockAt(raw);if(lk>=0&&!selection.length){toggleDimLock(lk);return}}
       {const hit=dimLabelAt(raw);if(hit>=0&&!selection.length){openDimEdit(hit);return}}
       const curLines   = selectLiveGeom?.lines   || lines
       const curCircles = selectLiveGeom?.circles || circles
@@ -14146,6 +14214,7 @@ const App3D = forwardRef(function App3D(props, ref) {
 
     if (tool==='dim'){
       // Clicking a dimension's number types a new size into it (Session 5).
+      if (dimToolStep===0){const lk=dimLockAt(raw);if(lk>=0){toggleDimLock(lk);return}}
       if (dimToolStep===0){const hit=dimLabelAt(raw);if(hit>=0){openDimEdit(hit);return}}
       const snap=getGeoSnap(raw,snapLines,snapCircles,snapArcs,null,false,splines,intersectionPts)
       // No geometry under the cursor: fall back to the sketch's X / Y origin axes

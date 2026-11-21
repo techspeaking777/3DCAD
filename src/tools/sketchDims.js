@@ -17,7 +17,10 @@
 //                                               (y for h, x for v). No orient = aligned.
 //   {kind:'dia',  circleId, angle}               a circle's diameter
 //   {kind:'rad',  arcId, angle}                  an arc's radius
-// `ref: true` = a reference dimension (measure only — grey, in brackets).
+// `ref: true` = UNLOCKED (measure only — grey, open padlock). No ref = LOCKED
+// (blue, closed padlock): typing a size moves the sketch, and other edits must
+// keep it. Students see a padlock (2026-11-22, Solid Edge style); the code keeps
+// the driving / reference words.
 // Older dims ({kind:'linear'|'ortho'|'diameter'|'radius'} with plain coordinates) are
 // kept as they were and are reference only.
 // A line with a DRIVING length dimension is locked (lockedLineIds): a dimension
@@ -354,5 +357,5 @@ export function dimText(v) {
   if (v.broken) return '?'
   const n = (v.valueMm ?? 0).toFixed(2)
   const t = v.kind === 'diameter' ? '⌀' + n : v.kind === 'radius' ? 'R' + n : n
-  return v.linked && !v.driving ? `(${t})` : t + ' mm'
+  return t + ' mm'
 }

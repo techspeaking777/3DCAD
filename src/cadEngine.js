@@ -31,7 +31,7 @@ class CadEngine {
 
       this._worker.onmessage = (e) => {
         const { type, id, faces, edges, stlBlob, stepBlob, dxfData, orthoViews, soften, softenEdges, filletEdges, filletMax, snapshots, restored, health, diagnostics, cleared, relocated, centers, faceKind, message } = e.data
-        const { chain, filletPartial } = e.data
+        const { chain, filletPartial, joinFlawed } = e.data
 
         if (type === 'ready') {
           this._ready = true
@@ -73,7 +73,7 @@ class CadEngine {
             relocated ? { relocated } :
             centers ? { centers } :
             faceKind !== undefined ? { faceKind } :
-            { faces, edges, ...(soften ? { soften } : {}), ...(filletPartial ? { filletPartial } : {}) }
+            { faces, edges, ...(soften ? { soften } : {}), ...(filletPartial ? { filletPartial } : {}), ...(joinFlawed ? { joinFlawed } : {}) }
           )
         } else if (type === 'error') {
           pending.reject(new Error(message || 'CAD operation failed'))

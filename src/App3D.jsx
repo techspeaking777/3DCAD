@@ -9100,6 +9100,12 @@ const App3D = forwardRef(function App3D(props, ref) {
     }))
     const meshData = await cadEngine.joinShapes({ solidId: newSolidId, members })
     const group = replicadMeshToThree(meshData, memberSolids[0].color, newSolidId)
+    // The join went through but OCC says the result is flawed (a hole in its
+    // skin) — usually bodies resting almost exactly on each other's surfaces.
+    if (meshData.joinFlawed) {
+      setCadError('The joined body has a flaw — some bodies sit almost exactly on each other\'s surfaces, so a face may be missing. Make them overlap a little (e.g. extrude up to the body), then join again.')
+      setTimeout(() => setCadError(null), 12000)
+    }
 
     const joinFeatId = `join-${newSolidId}`
     const joinName = nextJoinName()   // outside the updater — see nextSketchName's comment

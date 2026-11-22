@@ -2013,6 +2013,7 @@ self.onmessage = async function(e) {
 
     let shape
     let filletPartial = null   // fillet3d with partial:true — which picked edges rounded / didn't
+    let joinFlawed = false     // joinShapes: OCC says the joined body is invalid (App3D warns)
     if (type==='extrude'||type==='cutout') {
       shape = buildExtrude(params)
       if (params.solidId) shapeStore.set(params.solidId, shape)
@@ -2404,6 +2405,16 @@ self.onmessage = async function(e) {
         shape = cast(unifier.Shape())
         unifier.delete()
       }
+      // A join can come back as ONE solid that is still broken — a hole in its
+      // skin (zz-tyre-grousers.trc: a tyre + a projected sweep + 9 Pattern
+      // copies of it; a back face went missing). Each grouser joins the tyre
+      // fine alone and in any pair; it breaks from the 7th on, in any order.
+      // The same 10 grousers REBUILT as sweeps from a rotated path join fine,
+      // so it's the rotated copies piling up, not the shapes. Tried and
+      // dropped: all at once, looser, untidied, deep copies, sinking the path
+      // 0.2 mm (an exact fuse ran for minutes). So the body is kept and the
+      // app says so.
+      if (!shapeIsValid(shape)) { joinFlawed = true; diag('join result invalid') }
       if (params.solidId) shapeStore.set(params.solidId, shape)
       }
     } else if (type==='transformShape') {
@@ -2478,7 +2489,7 @@ self.onmessage = async function(e) {
     if (!shape) throw new Error('Null shape')
     const faces = shape.mesh({ tolerance:0.05, angularTolerance:30 })
     const edges = stripSeamEdges(shape, shape.meshEdges({ keepMesh:true }))
-    self.postMessage({ type:'result', id, faces, edges, ...(softenInfo ? { soften: softenInfo } : {}), ...(filletPartial ? { filletPartial } : {}) })
+    self.postMessage({ type:'result', id, faces, edges, ...(softenInfo ? { soften: softenInfo } : {}), ...(filletPartial ? { filletPartial } : {}), ...(joinFlawed ? { joinFlawed } : {}) })
   } catch(err) {
     // Full detail stays in the console for debugging; the message that goes to
     // the app (and the red banner students see) is plain English.

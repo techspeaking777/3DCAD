@@ -87,11 +87,11 @@ const ADVANCED_SOLID_TOOL_IDS = new Set([
   'sweep3d', 'sweepcut', 'spring3d', 'springcut', 'shell3d', 'pattern3d', 'smooth3d',
 ])
 // Shape tools that share ONE sidebar button with a "+ add / − cut" flyout.
-// (Extrude and Cutout are two separate buttons side by side — 2026-11-18.)
+// (Extrude | Cutout — 2026-11-18 — and Revolve | Revolve Cut — 2026-11-22 —
+// are two separate buttons side by side.)
 // Keys are the button ids; add/cut are the underlying tool ids the existing
 // activate* handlers and SOLID_ICON_COMPONENTS already use.
 const SHAPE_OPS = {
-  revolve:  { add:'revolve',  cut:'revolvecut', label:'REVOLVE', cutLabel:'REVOLVE CUT', color:'#FBDA2D' },
   loft3d:   { add:'loft3d',   cut:'loftcutout', label:'LOFT',    cutLabel:'LOFT CUT',    color:'#FBDA2D' },
   sweep3d:  { add:'sweep3d',  cut:'sweepcut',   label:'SWEEP',   cutLabel:'SWEEP CUT',   color:'#7ED957' },
   spring3d: { add:'spring3d', cut:'springcut',  label:'SPRING',  cutLabel:'SPRING CUT',  color:'#F06292' },
@@ -16078,8 +16078,11 @@ const App3D = forwardRef(function App3D(props, ref) {
               // advanced tools, so neither mode has half-empty rows.
               const ORDER = [
                 {id:'extrude',  label:'EXTRUDE', color:'#FBDA2D'}, {id:'cutout',    label:'CUTOUT',  color:CUT_COLOR},
-                {id:'revolve',  label:'REVOLVE', color:'#FBDA2D'}, {id:'loft3d',    label:'LOFT',    color:'#FBDA2D'},
-                {id:'sweep3d',  label:'SWEEP',   color:'#7ED957'}, {id:'spring3d',  label:'SPRING',  color:'#F06292'},
+                // Revolve | Revolve Cut as two plain buttons too (user, 2026-11-22) —
+                // which also makes Complex mode an even 14 tools.
+                {id:'revolve',  label:'REVOLVE', color:'#FBDA2D'}, {id:'revolvecut', label:'REVOLVE CUT', color:CUT_COLOR},
+                {id:'loft3d',   label:'LOFT',    color:'#FBDA2D'}, {id:'sweep3d',   label:'SWEEP',   color:'#7ED957'},
+                {id:'spring3d', label:'SPRING',  color:'#F06292'},
                 {id:'shell3d',  label:'SHELL',   color:'#4DB6AC'}, {id:'fillet3d',  label:'FILLET',  color:'#A470F2'},
                 {id:'mirror3d', label:'MIRROR',  color:'#8E65F3'}, {id:'join3d',    label:'JOIN',    color:'#FFEE88'},
                 {id:'movecopy3d',label:'MOVE/COPY', color:'#FF9800'}, {id:'pattern3d',label:'PATTERN', color:'#4DB6AC'},

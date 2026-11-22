@@ -5035,17 +5035,26 @@ const App3D = forwardRef(function App3D(props, ref) {
         // Zoomed far out, gridSizeMm spacing would mean thousands of dots —
         // coarsen by doubling until the on-screen count is reasonable so the
         // grid stays visible (just less fine) instead of vanishing entirely.
+        // Only when the view is a real, finite area: the sketch opens while the
+        // camera is still tweening, and a plane seen EDGE-ON (e.g. an offset
+        // plane confirmed from the Front view) gives a zero scale → infinite /
+        // NaN bounds. The old loop then stepped from a finite start towards
+        // Infinity forever and froze the whole page (user report 2026-11-22).
+        // The dots are counted (and capped) instead of stepped to a bound.
+        const ok = [xMin, xMax, yMin, yMax].every(Number.isFinite) && xMax > xMin && yMax > yMin
         let gridPx = baseGridPx
-        while ((xMax-xMin)/gridPx * (yMax-yMin)/gridPx > 6000) gridPx *= 2
+        if (ok) for (let k = 0; k < 60 && (xMax-xMin)/gridPx * (yMax-yMin)/gridPx > 6000; k++) gridPx *= 2
         const x0=Math.floor(xMin/gridPx)*gridPx
         const y0=Math.floor(yMin/gridPx)*gridPx
-        {
+        const nx = Math.floor((xMax - x0) / gridPx) + 1, ny = Math.floor((yMax - y0) / gridPx) + 1
+        if (ok && Number.isFinite(nx) && Number.isFinite(ny) && nx > 0 && ny > 0 && nx * ny <= 20000) {
           ctx.save()
           ctx.fillStyle = 'rgba(196,196,204,0.35)'
           const r = 0.9/sc
-          for (let x=x0; x<=xMax; x+=gridPx) {
-            for (let y=y0; y<=yMax; y+=gridPx) {
-              ctx.beginPath(); ctx.arc(x,y,r,0,Math.PI*2); ctx.fill()
+          for (let i = 0; i < nx; i++) {
+            const x = x0 + i * gridPx
+            for (let j = 0; j < ny; j++) {
+              ctx.beginPath(); ctx.arc(x, y0 + j * gridPx, r, 0, Math.PI*2); ctx.fill()
             }
           }
           ctx.restore()
@@ -9555,6 +9564,11 @@ const App3D = forwardRef(function App3D(props, ref) {
     const dx = p1.x - p0.x, dy = p1.y - p0.y
     const pxPerMm = Math.hypot(dx, dy)
     if (!pxPerMm) return null
+    // Looking (almost) straight along the normal, the drag direction shrinks
+    // to a dot and tiny mouse moves give enormous distances — hold the value
+    // instead (compare with a 1 mm step IN the plane).
+    const pu = vp.worldToScreen(basis.origin.x + basis.uAxis.x * 2, basis.origin.y + basis.uAxis.y * 2, basis.origin.z + basis.uAxis.z * 2)
+    if (pu && pxPerMm < 0.15 * Math.hypot(pu.x - p0.x, pu.y - p0.y)) return null
     const vpRect = vp.getDomElement?.()?.parentElement?.getBoundingClientRect?.()
     if (!vpRect) return null
     const mx = e.clientX - vpRect.left, my = e.clientY - vpRect.top
@@ -9573,6 +9587,8 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (!res) return
     if (res.snapped) drawSnapMoveOverlay(vp, null, { point: res.point }); else clearSnapMoveOverlay()
     let mm = res.mm
+    if (!Number.isFinite(mm)) return
+    mm = Math.max(-5000, Math.min(5000, mm))
     // A snapped-to-a-point distance is already exact — rounding it to the
     // grid would defeat the whole point of snapping onto it.
     if (gridSnap && !res.snapped) mm = Math.round(mm / gridSizeMm) * gridSizeMm

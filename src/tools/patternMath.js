@@ -52,3 +52,103 @@ export function circularStepAngleDeg(specifyVia, count, stepAngleDeg, totalAngle
   }
   return stepAngleDeg
 }
+
+// ── Pattern features (2026-11-22) ─────────────────────────────────────────
+// A pattern is ONE tree feature {type:'pattern', sourceId, isCut, params,
+// groupId} plus its copies (each carries patternId + its own patternStep).
+// For patterns made before that (copies only), the settings are worked back
+// from the copies' steps so the new Pattern row can still be edited.
+
+// One copy's first step as {pos:[x,y,z]} or {rot:{angleDeg, axis, pivot}}
+// (body copies store transformShape params, cut copies store xform ops).
+export function patternStepOf(f) {
+  const s = Array.isArray(f?.patternStep) ? f.patternStep[0] : null
+  if (!s) return null
+  if (s.position) return { pos: s.position }
+  if (s.rotation) return { rot: s.rotation }
+  if (s.type === 'translate') return { pos: s.v }
+  if (s.type === 'rotate') return { rot: { angleDeg: s.angleDeg, axis: s.axis, pivot: s.pivot } }
+  return null
+}
+
+const near = (a, b, tol = 1e-4) => Math.abs(a - b) <= tol * Math.max(1, Math.abs(a), Math.abs(b))
+const sameVec = (a, b) => a && b && a.length === b.length && a.every((v, i) => near(v, b[i]))
+
+// The pattern settings (as the Pattern options produce them) that would make
+// exactly these copy steps, or null when they don't fit one simple pattern.
+export function inferPatternParams(steps) {
+  if (!steps.length || steps.some(s => !s)) return null
+  if (steps.every(s => s.rot)) {
+    const r0 = steps[0].rot
+    if (!steps.every(s => sameVec(s.rot.axis, r0.axis) && sameVec(s.rot.pivot, r0.pivot))) return null
+    const angles = steps.map(s => s.rot.angleDeg)
+    const step = angles.reduce((m, a) => Math.abs(a) < Math.abs(m) ? a : m)
+    if (!(Math.abs(step) > 1e-9)) return null
+    const want = angles.map((_, k) => (k + 1) * step)
+    const got = [...angles].sort((a, b) => Math.abs(a) - Math.abs(b))
+    if (!want.every((w, i) => near(w, got[i]))) return null
+    const count = steps.length + 1
+    const total = Math.abs(step) * count
+    return {
+      mode: 'circular', count, specifyVia: near(total, 360) ? 'total' : 'step',
+      stepAngleDeg: Math.abs(step), totalAngleDeg: near(total, 360) ? 360 : total, reversed: step < 0,
+      axis: { x: r0.axis[0], y: r0.axis[1], z: r0.axis[2] }, pivot: r0.pivot,
+    }
+  }
+  if (steps.every(s => s.pos)) {
+    const offs = steps.map(s => s.pos)
+    const varying = [0, 1, 2].filter(i => offs.some(o => Math.abs(o[i]) > 1e-6))
+    if (varying.length < 1 || varying.length > 2) return null
+    const dirs = []
+    for (const i of varying) {
+      const vals = offs.map(o => o[i]).filter(v => Math.abs(v) > 1e-6)
+      const sign = Math.sign(vals[0])
+      if (vals.some(v => Math.sign(v) !== sign)) return null
+      const spacing = Math.min(...vals.map(Math.abs))
+      const count = Math.round(Math.max(...vals.map(Math.abs)) / spacing) + 1
+      dirs.push({ i, sign, spacing, count })
+    }
+    const vec = (i, sign) => ({ x: i === 0 ? sign : 0, y: i === 1 ? sign : 0, z: i === 2 ? sign : 0 })
+    const d1 = dirs[0]
+    const d2 = dirs[1] || { i: [0, 1, 2].find(k => k !== d1.i), sign: 1, spacing: d1.spacing, count: 1 }
+    const params = {
+      mode: 'rectangular',
+      dir1: vec(d1.i, d1.sign), count1: d1.count, spacing1: Math.round(d1.spacing * 1e4) / 1e4,
+      dir2: vec(d2.i, d2.sign), count2: d2.count, spacing2: Math.round(d2.spacing * 1e4) / 1e4,
+    }
+    const rebuilt = buildRectangularOffsets(params.dir1, params.count1, params.spacing1, params.dir2, params.count2, params.spacing2).slice(1)
+    const key = o => o.map(v => Math.round(v * 1000)).join(',')
+    const a = new Set(offs.map(key)), b = new Set(rebuilt.map(o => key([o.dx, o.dy, o.dz])))
+    if (a.size !== b.size || offs.length !== rebuilt.length || [...a].some(k => !b.has(k))) return null
+    return params
+  }
+  return null
+}
+
+// Projects saved before Pattern features: give every set of copies (patternOf,
+// no patternId) one Pattern feature, placed where its first copy was, and move
+// the copies into the pattern's own group. Returns the (possibly new) list.
+export function migratePatternRecords(features) {
+  const byId = new Map(features.map(f => [f.id, f]))
+  const groups = new Map()
+  for (const f of features) {
+    if (f.patternOf == null || f.patternId || f.type === 'pattern' || !byId.has(f.patternOf)) continue
+    const isCut = f.operation === 'cutout'
+    const key = isCut ? `cut|${f.groupId || ''}|${f.patternOf}` : `body|${f.patternOf}`
+    if (!groups.has(key)) groups.set(key, { isCut, sourceId: f.patternOf, copies: [] })
+    groups.get(key).copies.push(f)
+  }
+  if (!groups.size) return features
+  let n = features.reduce((m, f) => { const k = f.type === 'pattern' && /^Pattern (\d+)$/.exec(f.name || ''); return k ? Math.max(m, +k[1]) : m }, 0)
+  const before = new Map()
+  for (const g of groups.values()) {
+    const id = `pattern-of-${g.copies[0].id}`
+    const rec = { type: 'pattern', id, name: `Pattern ${++n}`, sourceId: g.sourceId, isCut: g.isCut,
+      params: inferPatternParams(g.copies.map(patternStepOf)), groupId: `patgrp-${id}` }
+    for (const c of g.copies) { c.patternId = id; c.groupId = rec.groupId }
+    before.set(g.copies[0].id, rec)
+  }
+  const out = []
+  for (const f of features) { if (before.has(f.id)) out.push(before.get(f.id)); out.push(f) }
+  return out
+}

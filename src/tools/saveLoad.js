@@ -1,4 +1,5 @@
 import * as THREE from 'three'
+import { migratePatternRecords } from './patternMath.js'
 import { pxToMm, norm2pi } from '../constants.js'
 import { splineToPolyline } from './splineMath.js'
 import { dimPrimitives } from './dimGeometry.js'
@@ -388,7 +389,7 @@ export function parseProjectData(data) {
   if (!(data.splineBuild >= SPLINE_BUILD)) {
     for (const f of features) if (featureCreatedMs(f) < SPLINE_CUTOVER_MS) markLegacySplines(f)
   }
-  return { features, formatVersion: data.formatVersion, sheet: data.sheet || null, snapshots }
+  return { features: migratePatternRecords(features), formatVersion: data.formatVersion, sheet: data.sheet || null, snapshots }
 }
 
 // Parses a .trc (or legacy-incompatible) file. Throws if `features` isn't

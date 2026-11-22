@@ -19,8 +19,8 @@ import { rectCorners, rectLines, rectSize, threePointArc, arcMidPoint } from './
 import { ShapeModeIcon } from './tools/ShapeModePanels.jsx'
 import { SmartStepBar } from './ui/StepRibbon.jsx'
 import { loadJSON, exportDXF, parseDXF, centreDxfResult, saveProjectAs, canPickSaveLocation } from './tools/saveLoad.js'
-import TracerPanel from './tools/TracerPanel.jsx'
-import TextPanel from './tools/TextPanel.jsx'
+import { traceContours, loadImageToCanvas, contoursToLines } from './tools/traceImage.js'
+import { PRESET_FONTS, loadFontFromUrl, loadFontFromFile, textToSplines } from './tools/textGlyphs.js'
 import PageSetupPanel from './tools/PageSetupPanel.jsx'
 import OrthoViewsPanel from './tools/OrthoViewsPanel.jsx'
 import { pageAreaMm } from './tools/orthoViewsMath.js'
@@ -114,12 +114,27 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   const [pKeyDown,setPKeyDown]=useState(false)
   const [drawStyle,setDrawStyle]=useState(null) // null|'dashed'|'construction'
   const [perpSourceLineIdx,setPerpSourceLineIdx]=useState(null)
-  // Trace tool state
-  const [traceOpen,setTraceOpen]=useState(false)
-  const [traceInsertPt,setTraceInsertPt]=useState(null)
+  // Trace tool (2026-11-22, as in the 3D sketch): picture + settings in the
+  // ribbon; the traced outline (picture faint behind it) follows the mouse and
+  // a click places it. The picture stays loaded between uses.
+  const [traceImg,setTraceImg]=useState(null)          // {img, canvas, w, h, name}
+  const [traceThreshold,setTraceThreshold]=useState(128)
+  const [traceSimplify,setTraceSimplify]=useState(1.5)
+  const [traceInvert,setTraceInvert]=useState(false)
+  const [traceWidthMm,setTraceWidthMm]=useState('100')
+  const [traceOutlines,setTraceOutlines]=useState([])  // contours in the picture's own pixels
+  const [traceMsg,setTraceMsg]=useState(null)
+  const traceFileRef=useRef(null)
 
-  // Text tool state
-  const [textOpen,setTextOpen]=useState(false)
+  // Text tool (2026-11-22, as in the 3D sketch): WORDS / SIZE / ANGLE / FONT in
+  // the ribbon, a faint copy of the words follows the mouse, a click places them.
+  const [textWords,setTextWords]=useState('RETRO CAD')
+  const [textSizeMm,setTextSizeMm]=useState('20')
+  const [textAngleDeg,setTextAngleDeg]=useState('0')
+  const [textFont,setTextFont]=useState(null)          // opentype.js font
+  const [textFontLabel,setTextFontLabel]=useState('')
+  const [textFontMsg,setTextFontMsg]=useState(null)
+  const textFileRef=useRef(null)
   const [pageSetupOpen,setPageSetupOpen]=useState(false)
   const [orthoWizardOpen,setOrthoWizardOpen]=useState(false)
   const [saveAsOpen,setSaveAsOpen]=useState(false)
@@ -151,7 +166,6 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   const [gridVisible,setGridVisible]=useState(false)
   const [gridSnap,setGridSnap]=useState(false)
   const [gridSizeMm,setGridSizeMm]=useState(5)
-  const [textInsertPt,setTextInsertPt]=useState(null)
 
   const [intersectionPts,setIntersectionPts]=useState([])
 
@@ -605,18 +619,47 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       ...res.newArcs.map(a=>({...a,...(style?{style}:{}),...tag}))])
     resetFillet()
   }
-  function resetTrace(){
-    setTraceOpen(false);setTraceInsertPt(null)
+  function resetTrace(){}   // (the picture stays loaded between uses)
+  // The traced outline as lines centred on pt (null when nothing to place).
+  function traceLinesAt(pt){
+    const wmm=parseFloat(traceWidthMm)
+    if (!traceImg||!traceOutlines.length||!(wmm>0)) return null
+    return contoursToLines(traceOutlines,traceImg.w,traceImg.h,mmToPx(wmm),pt)
   }
+  function pickTraceImage(file){
+    if (!file) return
+    setTraceMsg('Loading the picture…')
+    loadImageToCanvas(file).then(r=>{setTraceImg(r);setTraceMsg(null)}).catch(e=>setTraceMsg(e.message))
+  }
+  useEffect(()=>{
+    if (!traceImg){setTraceOutlines([]);return}
+    const t=setTimeout(()=>setTraceOutlines(traceContours(traceImg.canvas,traceThreshold,traceInvert,traceSimplify)),120)
+    return ()=>clearTimeout(t)
+  },[traceImg,traceThreshold,traceInvert,traceSimplify])
   function resetDim(){
     setDimToolStep(0);setDimToolPts([]);setDimToolPreview(null);setDimAngleLines([]);setDimLineHover(null);setDimChain(null)
   }
   function resetJoin(){
     setJoinFirstPt(null);setJoinHover(null)
   }
-  function resetText(){
-    setTextOpen(false);setTextInsertPt(null)
+  function resetText(){}   // (kept for the shared reset lists)
+  function pickTextFont(preset){
+    setTextFontMsg('Loading font…')
+    loadFontFromUrl(preset.url)
+      .then(f=>{setTextFont(f);setTextFontLabel(preset.label);setTextFontMsg(null)})
+      .catch(e=>setTextFontMsg('Could not load the font: '+e.message))
   }
+  // The words as splines at pt, with the ribbon's size / angle.
+  function textSplinesAt(pt){
+    const size=parseFloat(textSizeMm),ang=parseFloat(textAngleDeg)||0
+    if (!textFont||!textWords.trim()||!(size>0)) return null
+    return textToSplines(textFont,textWords,mmToPx(size),ang,pt)
+  }
+  // The first font loads as soon as the tool is picked.
+  useEffect(()=>{
+    if (tool==='text'&&!textFont&&!textFontMsg) pickTextFont(PRESET_FONTS[0])
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  },[tool,textFont])
 
   // Returns true when we're in a selection phase that supports drag-window select
   function inSelPhase(){
@@ -1713,6 +1756,34 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       ctx.restore()
     }
 
+    // Trace tool: the picture (faint) and its traced outline where a click would put them.
+    if (tool==='trace'&&mousePos&&traceImg){
+      const wpx=mmToPx(parseFloat(traceWidthMm)||0)
+      if (wpx>0){
+        const hpx=wpx*traceImg.h/traceImg.w
+        ctx.save();ctx.globalAlpha=0.22
+        ctx.drawImage(traceImg.img,mousePos.x-wpx/2,mousePos.y-hpx/2,wpx,hpx)
+        ctx.restore()
+        const ls=traceLinesAt(mousePos)
+        if (ls){
+          ctx.save();ctx.strokeStyle='rgba(34,197,94,0.9)';ctx.lineWidth=1.2/sc;ctx.beginPath()
+          for (const l of ls){ctx.moveTo(l.x1,l.y1);ctx.lineTo(l.x2,l.y2)}
+          ctx.stroke();ctx.restore()
+        }
+      }
+    }
+    // Text tool: a faint copy of the words where a click would put them.
+    if (tool==='text'&&mousePos){
+      const sp=textSplinesAt(mousePos)
+      if (sp){
+        ctx.save()
+        ctx.strokeStyle='rgba(255,152,0,0.75)';ctx.fillStyle='rgba(255,152,0,0.12)';ctx.lineWidth=1.2/sc
+        ctx.beginPath()
+        for (const c of sp){c.points.forEach((q,i)=>i?ctx.lineTo(q.x,q.y):ctx.moveTo(q.x,q.y));if(c.closed)ctx.closePath()}
+        ctx.fill('evenodd');ctx.stroke()
+        ctx.restore()
+      }
+    }
     // Draw dim tool preview
     if (tool==='dim'&&dimToolPreview&&mousePos){
       drawDimPrims(dimPrimitives(dimToolPreview,dimStyle),'#E91E63',1/sc)
@@ -2223,7 +2294,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       if (geo) drawLineIndicator(ctx,geo.x,geo.y,geo.type,sc)
     }
 
-  },[lines,circles,arcs,splines,cornerHover,selection,selectHover,selectLiveGeom,splineNodeSel,splineNodeHover,selectDimField,selectDimPending,selectDimAnchor,splinePoints,splineClosed,startPoint,circleCenter,circleTanA,circleTanB,mousePos,dimInput,dimLocked,angleInput,angleLocked,focusField,trackedPts,tool,deferredTangent,trimPreview,deletePreview,extendPreview,offsetEntity,offsetPreview,offsetDistInput,offsetHover,mirrorSel,mirrorAccepted,mirrorPreview,mirrorP1,mirrorHover,moveCopySel,moveCopyAccepted,moveCopyMode,moveCopyCountInput,moveCopyHover,rotateCopySel,rotateCopyAccepted,rotateCopyMode,rotateCopyCountInput,rotateCopyHover,resizeSel,resizeAccepted,resizeScaleInput,resizeHover,filletSel,filletAccepted,filletRadiusInput,filletHover,filletPreview,fMode,dragSelectRect,viewTransform,canvasSize,tKeyDown,pKeyDown,perpSourceLineIdx,drawStyle,intersectionPts,joinHover,joinFirstPt,pageConfig,dims,dimToolPreview,dimToolPts,dimStyle,dimMode,dimAngleLines,dimLineHover,gridVisible,gridSizeMm,lineMode,circleMode,shapePts,rectW,rectH,arcR])
+  },[lines,circles,arcs,splines,cornerHover,selection,selectHover,selectLiveGeom,splineNodeSel,splineNodeHover,selectDimField,selectDimPending,selectDimAnchor,splinePoints,splineClosed,startPoint,circleCenter,circleTanA,circleTanB,mousePos,dimInput,dimLocked,angleInput,angleLocked,focusField,trackedPts,tool,textWords,textSizeMm,textAngleDeg,textFont,traceImg,traceOutlines,traceWidthMm,deferredTangent,trimPreview,deletePreview,extendPreview,offsetEntity,offsetPreview,offsetDistInput,offsetHover,mirrorSel,mirrorAccepted,mirrorPreview,mirrorP1,mirrorHover,moveCopySel,moveCopyAccepted,moveCopyMode,moveCopyCountInput,moveCopyHover,rotateCopySel,rotateCopyAccepted,rotateCopyMode,rotateCopyCountInput,rotateCopyHover,resizeSel,resizeAccepted,resizeScaleInput,resizeHover,filletSel,filletAccepted,filletRadiusInput,filletHover,filletPreview,fMode,dragSelectRect,viewTransform,canvasSize,tKeyDown,pKeyDown,perpSourceLineIdx,drawStyle,intersectionPts,joinHover,joinFirstPt,pageConfig,dims,dimToolPreview,dimToolPts,dimStyle,dimMode,dimAngleLines,dimLineHover,gridVisible,gridSizeMm,lineMode,circleMode,shapePts,rectW,rectH,arcR])
 
   function handleMouseDown(e){
     if (e.button===1){e.preventDefault();isPanningRef.current=true;lastPanPosRef.current={x:e.clientX,y:e.clientY}}
@@ -2393,10 +2464,18 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
     const raw=gridSnap?snapToGrid(rawWorld):rawWorld
 
     if (tool==='trace'){
-      setTraceInsertPt(raw);setTraceOpen(true);return
+      // Places the traced outline centred here (the tool stays on).
+      const ls=traceLinesAt(raw)
+      if (!ls){if(!traceImg)traceFileRef.current?.click();return}
+      commit(snapshot());setLines(p=>[...p,...ls])
+      return
     }
     if (tool==='text'){
-      setTextInsertPt(raw);setTextOpen(true);return
+      // Places the words with their baseline starting here (the tool stays on).
+      const sp=textSplinesAt(raw)
+      if (!sp) return
+      commit(snapshot());setSplines(p=>[...p,...sp])
+      return
     }
 
     if (tool==='select'){
@@ -4253,16 +4332,93 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       }
     }
 
-    // ── Text / Trace: place it, then their own panel ──
-    if (tool === 'text') return {
-      op: 'TEXT', color: '#FF9800',
-      steps: [{ id: 1, label: 'Place it' }, { id: 2, label: 'Type it' }], currentStep: textOpen ? 2 : 1,
-      hint: textOpen ? 'Type the words and pick the size in the text box, then add it.' : 'Click where the text starts (its bottom-left).',
+    // ── Text: WORDS / SIZE / ANGLE / FONT, a faint copy follows the mouse ──
+    if (tool === 'text') {
+      const color = '#FF9800'
+      const box = (name, value, set, w, unitTxt, title, re) => ({ node: (
+        <div style={field(color)} title={title}>
+          {label(name)}
+          <input value={value} onChange={e => { if (!re || re.test(e.target.value)) set(e.target.value) }}
+            onKeyDown={e => keepKeys(e, () => e.target.blur())} onFocus={e => e.target.select()}
+            style={inputStyle(false, w)}/>
+          {unitTxt && unit(unitTxt)}
+        </div>
+      ) })
+      return {
+        op: 'TEXT', color,
+        steps: [{ id: 1, label: 'Type & place' }], currentStep: 1,
+        action: [
+          box('WORDS', textWords, setTextWords, 120, null, 'The words to add'),
+          box('SIZE', textSizeMm, setTextSizeMm, 32, 'mm', 'How tall the capital letters are', /^[0-9.]*$/),
+          box('ANGLE', textAngleDeg, setTextAngleDeg, 32, '°', 'Turns the words (0 = level)', /^-?[0-9.]*$/),
+          { node: (
+            <div style={field(color)} title="The font">
+              {label('FONT')}
+              <select value={textFontLabel} onChange={e => {
+                  if (e.target.value === '__upload') { textFileRef.current?.click(); return }
+                  const pr = PRESET_FONTS.find(f => f.label === e.target.value); if (pr) pickTextFont(pr)
+                }}
+                style={{ background: '#0a0e1a', color: '#dce8ff', border: 'none', outline: 'none', fontFamily: 'monospace', fontSize: 12, cursor: 'pointer' }}>
+                {!PRESET_FONTS.some(f => f.label === textFontLabel) && textFontLabel && <option value={textFontLabel}>{textFontLabel}</option>}
+                {PRESET_FONTS.map(f => <option key={f.label} value={f.label}>{f.label}</option>)}
+                <option value="__upload">Upload a font…</option>
+              </select>
+              <input ref={textFileRef} type="file" accept=".ttf,.otf,.woff" style={{ display: 'none' }}
+                onChange={e => {
+                  const file = e.target.files?.[0]; if (!file) return
+                  setTextFontMsg('Loading font…')
+                  loadFontFromFile(file)
+                    .then(f => { setTextFont(f); setTextFontLabel(file.name.replace(/\.[^.]+$/, '')); setTextFontMsg(null) })
+                    .catch(err => setTextFontMsg('Could not load the font: ' + err.message))
+                  e.target.value = ''
+                }}/>
+            </div>
+          ) },
+        ],
+        hint: textFontMsg || (!textWords.trim() ? 'Type some words in the WORDS box.'
+          : 'Move the mouse to see the words, then click where they start (their bottom-left). Click again to add more.'),
+      }
     }
-    if (tool === 'trace') return {
-      op: 'TRACE IMAGE', color: '#607D8B',
-      steps: [{ id: 1, label: 'Place it' }, { id: 2, label: 'Pick image' }], currentStep: traceOpen ? 2 : 1,
-      hint: traceOpen ? 'Choose a picture and its size in the panel — then draw over it.' : 'Click where the picture goes, then choose one to trace over.',
+    // ── Trace: pick a picture, its settings, then click to place the outline ──
+    if (tool === 'trace') {
+      const color = '#22c55e'
+      const slider = (name, value, set, min, max, step, title, fmt) => ({ node: (
+        <div style={field(color)} title={title}>
+          {label(name)}
+          <input type="range" min={min} max={max} step={step} value={value}
+            onChange={e => set(step < 1 ? parseFloat(e.target.value) : parseInt(e.target.value))}
+            style={{ width: 80, accentColor: color, cursor: 'pointer' }}/>
+          <span style={{ color: '#dce8ff', fontFamily: 'monospace', fontSize: 11, minWidth: 26 }}>{fmt(value)}</span>
+        </div>
+      ) })
+      const picked = !!traceImg
+      return {
+        op: 'TRACE IMAGE', color,
+        steps: [{ id: 1, label: 'Pick a picture' }, { id: 2, label: 'Place it' }], currentStep: picked ? 2 : 1,
+        action: [
+          { label: picked ? '🖼 Change picture' : '🖼 Pick a picture', enabled: true, active: !picked,
+            title: traceImg ? traceImg.name : 'A PNG / JPG with a dark shape on a light background', onClick: () => traceFileRef.current?.click() },
+          ...(picked ? [
+            { node: (
+              <div style={field(color)} title="How wide the traced outline is">
+                {label('WIDTH')}
+                <input value={traceWidthMm} onChange={e => { if (/^[0-9.]*$/.test(e.target.value)) setTraceWidthMm(e.target.value) }}
+                  onKeyDown={e => keepKeys(e, () => e.target.blur())} onFocus={e => e.target.select()} style={inputStyle(false, 40)}/>
+                {unit('mm')}
+              </div>
+            ) },
+            slider('DARKNESS', traceThreshold, setTraceThreshold, 0, 255, 1, 'Which pixels count as the shape — lower = only very dark ones', v => String(v)),
+            slider('SIMPLIFY', traceSimplify, setTraceSimplify, 0, 8, 0.1, 'Higher = fewer, longer lines', v => v.toFixed(1)),
+            { label: 'Invert', enabled: true, active: traceInvert, title: 'Trace a light shape on a dark background', onClick: () => setTraceInvert(v => !v) },
+          ] : []),
+          { node: <input ref={traceFileRef} type="file" accept="image/*" style={{ display: 'none' }}
+              onChange={e => { pickTraceImage(e.target.files?.[0]); e.target.value = '' }}/> },
+        ],
+        hint: traceMsg || (!picked ? 'Pick a picture to trace — a dark shape on a light background works best.'
+          : !traceOutlines.length ? 'Nothing found to trace — move DARKNESS, or try Invert.'
+          : `${traceOutlines.length} outline${traceOutlines.length === 1 ? '' : 's'} — move the mouse to see it, then click where its centre goes. Click again to add another.`),
+        onStepBack: id => { if (id === 1) setTraceImg(null) },
+      }
     }
 
     // ── Edit tools (Trim, Delete, Extend, Trim Corner, Join) ──
@@ -4563,19 +4719,6 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       {pKeyDown&&tool==='line'&&<div style={{position:'fixed',top:10,right:60,background:'#00BCD499',color:'white',padding:'3px 10px',borderRadius:4,fontFamily:'monospace',fontSize:11,fontWeight:'bold',pointerEvents:'none'}}>PERP</div>}
 
 
-      {traceOpen&&traceInsertPt&&(
-        <TracerPanel
-          insertPt={traceInsertPt}
-          onImport={({lines:iLines,circles:iCircles,arcs:iArcs})=>{
-            commit(snapshot())
-            setLines(p=>[...p,...iLines])
-            setCircles(p=>[...p,...iCircles])
-            setArcs(p=>[...p,...iArcs])
-            resetTrace();setTool('select')
-          }}
-          onClose={()=>{resetTrace();setTool('select')}}
-        />
-      )}
 
       {orthoWizardOpen&&(
         <OrthoViewsPanel
@@ -4613,17 +4756,6 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
           pxToMm={pxToMm} mmToPx={mmToPx}
           pageConfig={pageConfig} setPageConfig={setPageConfig}
           onClose={()=>setPageSetupOpen(false)}
-        />
-      )}
-      {textOpen&&(
-        <TextPanel
-          insertPt={textInsertPt}
-          mmToPx={mmToPx}
-          onImport={newSplines=>{
-            commit(snapshot());setSplines(p=>[...p,...newSplines])
-            resetText();setTool('line')
-          }}
-          onClose={()=>{resetText();setTool('line')}}
         />
       )}
     </div>

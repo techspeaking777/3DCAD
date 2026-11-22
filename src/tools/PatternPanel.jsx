@@ -28,7 +28,10 @@ export function usePatternOptions({
   bounds = null,            // {min:[x,y,z], max:[x,y,z]} mm of the picked body
   defaultAxes = null,       // {a1:{axis,sign}, a2:{axis,sign}} from the current camera
   onRectChange,             // (params|null) => void — live params for the ghost preview
+  initial = null,           // editing a Pattern feature: its saved params fill the fields
+  keepsAxis = false,        // editing a circular pattern whose axis is kept (no axis pick)
 }) {
+  const editing = !!initial
   const [mode, setMode] = useState('rectangular')
 
   // ── Circular ── (text fields keep what's typed; parsed below)
@@ -61,8 +64,22 @@ export function usePatternOptions({
       setAxis2(defaultAxes?.a2?.axis || 'y'); setSign2(defaultAxes?.a2?.sign || 1)
       setColsText('3'); setRowsText('4')
       setSpacing1Input(null); setSpacing2Input(null)
+      // Editing a Pattern feature (2026-11-22): start from its own numbers.
+      if (initial?.mode === 'circular') {
+        setMode('circular')
+        setCountText(String(initial.count)); setSpecifyVia(initial.specifyVia || 'total')
+        setStepText(String(Math.round(initial.stepAngleDeg * 1000) / 1000)); setTotalText(String(Math.round(initial.totalAngleDeg * 1000) / 1000))
+        setReversed(!!initial.reversed)
+      } else if (initial?.mode === 'rectangular') {
+        const axisOf = d => (d.x ? 'x' : d.y ? 'y' : 'z'), signOf = d => (d.x || d.y || d.z) < 0 ? -1 : 1
+        setAxis1(axisOf(initial.dir1)); setSign1(signOf(initial.dir1))
+        setAxis2(axisOf(initial.dir2)); setSign2(signOf(initial.dir2))
+        setColsText(String(initial.count1)); setRowsText(String(initial.count2))
+        setSpacing1Input(String(initial.spacing1)); setSpacing2Input(String(initial.spacing2))
+      }
     }
     wasOpen.current = open
+    // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [open, defaultAxes])
 
   const cols = parseInt(colsText) || 0
@@ -153,7 +170,7 @@ export function usePatternOptions({
   const endItems = [
     { divider: true },
     { label: '✕ Cancel', enabled: true, danger: true, onClick: onClose },
-    { label: isRect ? '✓ Make pattern' : '✓ Next: pick axis', enabled: isValid, success: true, onClick: handleConfirm },
+    { label: editing && (isRect || keepsAxis) ? '✓ Update pattern' : isRect ? '✓ Make pattern' : '✓ Next: pick axis', enabled: isValid, success: true, onClick: handleConfirm },
   ]
 
   if (isRect) {
@@ -196,6 +213,6 @@ export function usePatternOptions({
       { label: 'Reversed', enabled: true, active: reversed, onClick: () => setReversed(true) },
       ...endItems,
     ],
-    hint: errors[0] || `${Math.max(1, count)} round a circle (${Math.max(0, count - 1)} new). Next you click a round edge to set the centre and axis.`,
+    hint: errors[0] || `${Math.max(1, count)} round a circle (${Math.max(0, count - 1)} new). ${editing && keepsAxis ? 'It keeps the same centre and axis.' : 'Next you click a round edge to set the centre and axis.'}`,
   }
 }

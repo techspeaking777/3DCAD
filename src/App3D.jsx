@@ -597,7 +597,7 @@ function cutPatternCopiesOf(orig, feats) {
 function remakeCutCopy(copy, oldOrig, newOrig) {
   const step = copy.patternStep || copy.patternXform.slice((oldOrig.patternXform || []).length)
   return { ...newOrig, id: copy.id, name: copy.name, groupId: copy.groupId, color: copy.color, hidden: copy.hidden,
-    patternOf: newOrig.id, patternStep: step, patternXform: [...(newOrig.patternXform || []), ...step] }
+    ...(copy.patternId ? { patternId: copy.patternId } : {}), patternOf: newOrig.id, patternStep: step, patternXform: [...(newOrig.patternXform || []), ...step] }
 }
 // A feature whose sketch plane moves by d (mm): its facePlane and the plane each
 // of its sketch entities carries (same plane = same new object).
@@ -1242,6 +1242,7 @@ function featureOpColor(feat) {
   if (feat.type === 'fillet') return '#A470F2'
   if (feat.type === 'shell') return '#4DB6AC'
   if (feat.type === 'smooth') return '#A470F2'
+  if (feat.type === 'pattern') return '#4DB6AC'
   const op = feat.operation || 'extrude'
   return {
     extrude: '#FBDA2D', revolve: '#FBDA2D', cutout: '#53D3E4',
@@ -1269,6 +1270,7 @@ function RowIcon({ kind, color, size=13 }) {
     sweep:   <><path d="M2 10Q2 4 10 4" strokeDasharray="1.5 1.5" {...p}/><ellipse cx="2" cy="10" rx="1.6" ry="1" {...p}/></>,
     spring:  <path d="M2 1.5l7 1.5-7 1.5 7 1.5-7 1.5 7 1.5-7 1.5" {...p}/>,
     import:  <><path d="M6.5 1v6M4 4.5l2.5 2.5L9 4.5" {...p}/><path d="M2 9.5h9" {...p}/></>,
+    pattern: <><rect x="1.5" y="1.5" width="4" height="4" {...p}/><rect x="7.5" y="1.5" width="4" height="4" {...p}/><rect x="1.5" y="7.5" width="4" height="4" {...p}/><rect x="7.5" y="7.5" width="4" height="4" {...p}/></>,
   }
   return <svg width={size} height={size} viewBox="0 0 13 13" style={{flexShrink:0}}>{shapes[kind]}</svg>
 }
@@ -1344,7 +1346,7 @@ function CutoutGlyph({ color='#7fa8cc' }) {
   )
 }
 
-function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onToggleVisible, onDelete, onRename, onEditDepth, onEditExtent, onEditFilletRadius, onEditShellThickness, onEditSmooth, onEditLoft, hiddenSolidIds, onToggleBodyVisible, onConvertSketch, onPatternCutout, hasSolids, brokenFeatures }) {
+function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onToggleVisible, onDelete, onRename, onEditDepth, onEditExtent, onEditFilletRadius, onEditShellThickness, onEditSmooth, onEditLoft, onEditPattern, onTogglePatternVisible, hiddenSolidIds, onToggleBodyVisible, onConvertSketch, onPatternCutout, hasSolids, brokenFeatures }) {
   const [editingName, setEditingName] = useState(null)
   const [hoverName, setHoverName] = useState(null)   // row whose name shows the rename cue
 
@@ -1355,6 +1357,8 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
   // via feat.groupId), this is purely a display concern.
   const seenGroups = new Set()
   const displayFeatures = features.filter(f => {
+    if (f.patternId) return false        // a pattern's copies live inside its Pattern row
+    if (f.type === 'pattern') return true
     if (!f.groupId) return true
     if (seenGroups.has(f.groupId)) return false
     seenGroups.add(f.groupId)
@@ -1399,6 +1403,9 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
           const isFillet = feat.type === 'fillet'
           const isShell = feat.type === 'shell'
           const isSmooth = feat.type === 'smooth'
+          const isPattern = feat.type === 'pattern'
+          const patternCopies = isPattern ? features.filter(g => g.patternId === feat.id) : []
+          const patternHidden = isPattern && !feat.isCut && patternCopies.length > 0 && patternCopies.every(c => hiddenSolidIds?.includes(c.solidId))
           const isMirror = isExtrude && feat.operation === 'mirror'
           const isJoin = isExtrude && feat.operation === 'join'
           const isLoft = isExtrude && feat.operation === 'loft'
@@ -1436,7 +1443,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
             ['extrude','revolve','loft','sweep','spring','mirror','join','import'].includes(feat.operation || 'extrude')
           const isBodyHidden = isBodyOwner && hiddenSolidIds?.includes(feat.solidId)
 
-          const rowKind = isSketch ? 'sketch' : isShell ? 'shell' : isSmooth ? 'smooth' : isFillet ? 'fillet' : isMirror ? 'mirror'
+          const rowKind = isPattern ? 'pattern' : isSketch ? 'sketch' : isShell ? 'shell' : isSmooth ? 'smooth' : isFillet ? 'fillet' : isMirror ? 'mirror'
             : isJoin ? 'join' : isLoft ? 'loft' : isSweep ? 'sweep' : isSpring ? 'spring' : feat.operation === 'cutout' ? 'cutout'
             : feat.operation === 'revolve' ? 'revolve' : feat.operation === 'import' ? 'import' : 'extrude'
           const rowColor = featureOpColor(feat)
@@ -1444,6 +1451,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
           // A broken feature (couldn't update — see App3D's brokenFeatures): red row
           // with its reason. A grouped row (multi-shape cut) is broken if any member is.
           const brokenReason = brokenFeatures?.get(feat.id)
+            || (isPattern ? patternCopies.map(c => brokenFeatures?.get(c.id)).find(Boolean) : null)
             || (feat.groupId ? features.filter(f => f.groupId === feat.groupId).map(f => brokenFeatures?.get(f.id)).find(Boolean) : null)
           const itemBg = brokenReason ? '#ff6b6b18' : isActiveSketch ? '#4FC3F722' : 'transparent'
           const borderLeft = `3px solid ${isActiveSketch ? '#4FC3F7' : rowColor + '55'}`
@@ -1652,6 +1660,26 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                       >✕</button>
                     </>
                   )}
+                  {isPattern && (
+                    <>
+                      {!feat.isCut && (
+                        <button title={patternHidden ? 'Hidden — click to show the copies' : 'Hide the copies'}
+                          onClick={e=>{e.stopPropagation(); onTogglePatternVisible(feat.id)}}
+                          style={{background:'none',border:'none',cursor:'pointer', padding:'2px 3px', display:'flex', alignItems:'center'}}
+                        ><EyeGlyph open={!patternHidden}/></button>
+                      )}
+                      {!sketchMode && (
+                        <button title="Edit the pattern (count, spacing, angle)"
+                          onClick={e=>{e.stopPropagation(); onEditPattern(feat.id)}}
+                          style={{background:'none',border:'none',cursor:'pointer', padding:'1px 3px', display:'flex', alignItems:'center'}}
+                        ><PencilGlyph/></button>
+                      )}
+                      <button title="Delete the pattern — the original stays"
+                        onClick={e=>{e.stopPropagation(); onDelete(feat.id)}}
+                        style={{background:'none',border:'none',cursor:'pointer', padding:'1px 3px', fontSize:11, color:'#ff6b5e'}}
+                      >✕</button>
+                    </>
+                  )}
                   {isSmooth && (
                     <>
                       {!sketchMode && (
@@ -1687,6 +1715,16 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                 </div>
               </div>
 
+              {/* Pattern subtitle: kind + numbers + what it repeats */}
+              {isPattern && (
+                <div style={{color:'#8fa0b8', fontSize:10, marginLeft:20, marginTop:2}}>
+                  {feat.params?.mode === 'circular'
+                    ? `circular · ${feat.params.count} × ${Math.round(circularStepAngleDeg(feat.params.specifyVia, feat.params.count, feat.params.stepAngleDeg, feat.params.totalAngleDeg) * 100) / 100}°`
+                    : feat.params?.mode === 'rectangular' ? `rectangular · ${feat.params.count1} × ${feat.params.count2}` : `${patternCopies.length + 1} copies`}
+                  {' · '}{features.find(f => f.id === feat.sourceId)?.name || 'deleted'}
+                </div>
+              )}
+
               {/* Smooth subtitle: radius + faces kept flat */}
               {isSmooth && (
                 <div style={{color:'#8fa0b8', fontSize:10, marginLeft:20, marginTop:2}}>
@@ -1716,6 +1754,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                     <span style={{color:'#8fa0b8', fontSize:10}}>
                       mirror of {features.find(f=>f.id===feat.sourceFeatureId)?.name || '?'}
                       {' · '}{feat.mirrorPlane?.kind==='face' ? 'face' : feat.mirrorPlane?.planeId || '?'}
+                      {groupSize(feat) > 1 ? ` · ${groupSize(feat)} bodies` : ''}
                     </span>
                   </div>
                 </div>
@@ -1742,6 +1781,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                       background:feat.color||'#FBDA2D', flexShrink:0}}/>
                     <span style={{color:'#8fa0b8', fontSize:10}}>
                       loft · {(feat.profiles||[]).length} profiles
+                      {groupSize(feat) > 1 ? ` · ${groupSize(feat)} bodies` : ''}
                     </span>
                   </div>
                 </div>
@@ -1767,7 +1807,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                   <div style={{display:'flex', alignItems:'center', gap:5}}>
                     <div style={{width:8,height:8,borderRadius:'50%',
                       background:feat.color||'#7ED957', flexShrink:0}}/>
-                    <span style={{color:'#8fa0b8', fontSize:10}}>sweep</span>
+                    <span style={{color:'#8fa0b8', fontSize:10}}>sweep{groupSize(feat) > 1 ? ` · ${groupSize(feat)} bodies` : ''}</span>
                   </div>
                 </div>
               )}
@@ -1796,6 +1836,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                       background:feat.color||'#F06292', flexShrink:0}}/>
                     <span style={{color:'#8fa0b8', fontSize:10}}>
                       spring · {feat.coils} coils
+                      {groupSize(feat) > 1 ? ` · ${groupSize(feat)} bodies` : ''}
                     </span>
                   </div>
                 </div>
@@ -3516,7 +3557,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   async function collectShapeSnapshots(budgetBytes = Infinity) {
     if (cadEngine.pendingCount > 0) return null
     const topIds = new Set(features
-      .filter(f => f.type !== 'sketch' && f.type !== 'fillet' && f.type !== 'shell' && f.type !== 'smooth' && f.operation !== 'cutout' && !f.joinedInto)
+      .filter(f => f.type !== 'sketch' && f.type !== 'fillet' && f.type !== 'shell' && f.type !== 'smooth' && f.type !== 'pattern' && f.operation !== 'cutout' && !f.joinedInto)
       .map(f => f.solidId))
     const wanted = solids.filter(s => s.group && topIds.has(s.id))
     const cache = snapshotCacheRef.current
@@ -8388,7 +8429,29 @@ const App3D = forwardRef(function App3D(props, ref) {
   // params applied to the original's finished shape), and is rebuilt from the
   // original whenever that changes (edit history Session 3 — see
   // buildPatternCopyBase). A plain Copy stays an independent body.
-  async function createTransformedCopy(solid, feat, workerParams, newTransform, nameFn, asPattern = false) {
+  // ── Pattern features (2026-11-22) ──
+  // A pattern is ONE tree feature {type:'pattern', sourceId, isCut, params,
+  // groupId} holding its settings, plus its copies (patternId → it, groupId =
+  // its groupId, so they never show on the original's row). The record itself
+  // builds nothing: rebuilds and snapshots skip type 'pattern'; the copies
+  // rebuild as before (patternOf / patternStep). Old projects get records on
+  // open (patternMath migratePatternRecords).
+  function nextPatternName(feats = features) {
+    const n = feats.reduce((m, f) => { const k = f.type === 'pattern' && /^Pattern (\d+)$/.exec(f.name || ''); return k ? Math.max(m, +k[1]) : m }, 0)
+    return `Pattern ${n + 1}`
+  }
+  function newPatternRecord(srcFeat, params, isCut) {
+    const id = `pattern-${Date.now()}`
+    return { type: 'pattern', id, name: nextPatternName(), sourceId: srcFeat.id, isCut, params, groupId: `patgrp-${id}` }
+  }
+  // Features (outside the pattern) built on its copies — a Join, a Mirror, a
+  // sketch on a copy's face… Changing or deleting the copies would break them.
+  function patternUsers(rec, feats = features) {
+    const copyIds = new Set(feats.filter(f => f.patternId === rec.id).map(f => f.id))
+    return feats.filter(f => !copyIds.has(f.id) && f.id !== rec.id && featureNeeds(f, feats).some(id => copyIds.has(id)))
+  }
+
+  async function createTransformedCopy(solid, feat, workerParams, newTransform, nameFn, asPattern = false, patternRec = null) {
     const newSolidId = Date.now() + Math.random()
     const base = buildBaseWorkerParams(solid)
     const ops = buildSolidOpsForWorker(solid, features)
@@ -8404,6 +8467,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
     delete copyFeat.patternOf; delete copyFeat.patternStep
     if (asPattern) { copyFeat.patternOf = feat.id; copyFeat.patternStep = [workerParams] }
+    if (patternRec) { copyFeat.patternId = patternRec.id; copyFeat.groupId = patternRec.groupId }
     setFeatures(prev => [...prev, copyFeat])
     return newSolidId
   }
@@ -8515,9 +8579,11 @@ const App3D = forwardRef(function App3D(props, ref) {
   const [pattern3dDefaultAxes, setPattern3dDefaultAxes] = useState(null)
 
   const [pattern3dCutFeatId, setPattern3dCutFeatId] = useState(null)  // set => repeating this cutout feature, not a body
+  const [pattern3dEditId, setPattern3dEditId] = useState(null)        // set => changing this Pattern feature
 
   function resetPattern3D() {
     setPattern3dCutFeatId(null)
+    setPattern3dEditId(null)
     setPattern3dRect(null)
     setPattern3dBounds(null)
     setPattern3dDefaultAxes(null)
@@ -8644,13 +8710,12 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
   }
 
-  async function commitCutoutPattern(featId, xformsList) {
+  async function commitCutoutPattern(featId, xformsList, rec) {
     const feat = features.find(f => f.id === featId)
     let target = feat ? solids.find(s => s.id === feat.solidId) : null
     resetPattern3D()
     if (!feat || !target || xformsList.length === 0) return
-    feat3d.commit(features)
-    const groupId = `patterngroup-${Date.now()}`
+    const groupId = rec.groupId
     const base = buildBaseWorkerParams(target)
     const newFeats = []
     try {
@@ -8664,7 +8729,7 @@ const App3D = forwardRef(function App3D(props, ref) {
         const t = target
         setSolids(prev => prev.map(s => s.id === t.id ? t : s))
         newFeats.push({
-          ...copyFeat, id: `cutout-${target.id}-${Date.now()}-p${i}`, name: `${feat.name} Pattern`, groupId,
+          ...copyFeat, id: `cutout-${target.id}-${Date.now()}-p${i}`, name: `${feat.name} Pattern`, groupId, patternId: rec.id,
         })
       }
       setFeatures(prev => [...prev, ...newFeats])
@@ -8709,26 +8774,90 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   // Rectangular commits straight from the panel — every number it needs
   // (two directions, each a plain world axis) is already in `params`.
-  async function commitRectangularPattern(params) {
+  // Makes a pattern — or, editing a Pattern feature (pattern3dEditId), re-makes
+  // its copies from the new settings in one undo step. `params` = the options'
+  // output; circular ones also carry axis {x,y,z} + pivot [mm].
+  async function runPattern(params) {
+    const editRec = pattern3dEditId ? features.find(f => f.id === pattern3dEditId) : null
+    const cutFeatId = pattern3dCutFeatId
     const solidId = pattern3dSel
-    const solid = solids.find(s => s.id === solidId)
-    const feat = baseFeatureForSolid(solidId)
-    if (!solid || !feat) { resetPattern3D(); return }
-    const priorPos = solid.transform?.position || [0,0,0]
-    const priorRotation = solid.transform?.rotation || null
-    // dir1/dir2 arrive as signed {x,y,z} unit vectors straight from the panel.
-    const { dir1, dir2 } = params
-    const offsets = buildRectangularOffsets(dir1, params.count1, params.spacing1, dir2, params.count2, params.spacing2)
-    if (pattern3dCutFeatId) {
-      commitCutoutPattern(pattern3dCutFeatId, offsets.slice(1).map(o => [{ type: 'translate', v: [o.dx, o.dy, o.dz] }]))
+    resetPattern3D()
+    let steps
+    if (params.mode === 'rectangular') {
+      steps = buildRectangularOffsets(params.dir1, params.count1, params.spacing1, params.dir2, params.count2, params.spacing2)
+        .slice(1).map(o => ({ position: [o.dx, o.dy, o.dz] }))
+    } else {
+      const ax = params.axis
+      const stepDeg = circularStepAngleDeg(params.specifyVia, params.count, params.stepAngleDeg, params.totalAngleDeg)
+      steps = buildCircularAngles(params.count, stepDeg, params.reversed).slice(1)
+        .map(a => ({ rotation: { angleDeg: a, axis: [ax.x, ax.y, ax.z], pivot: params.pivot } }))
+    }
+    feat3d.commit(features)
+    if (cutFeatId) {
+      const xformsList = steps.map(st => st.position
+        ? [{ type: 'translate', v: st.position }]
+        : [{ type: 'rotate', angleDeg: st.rotation.angleDeg, axis: st.rotation.axis, pivot: st.rotation.pivot }])
+      const feat = features.find(f => f.id === cutFeatId)
+      if (!feat) return
+      if (!editRec) {
+        const rec = newPatternRecord(feat, params, true)
+        setFeatures(prev => [...prev, rec])
+        await commitCutoutPattern(cutFeatId, xformsList, rec)
+        return
+      }
+      // Editing a cutout pattern: the new copies take the old ones' place in the
+      // body's history (later fillets etc. still come after them), then the body
+      // is rebuilt once.
+      const rec = { ...editRec, params }
+      const copies = xformsList.map((xf, i) => ({ ...feat, patternXform: [...(feat.patternXform || []), ...xf], patternOf: feat.id, patternStep: xf,
+        id: `cutout-${feat.solidId}-${Date.now()}-p${i}`, name: `${feat.name} Pattern`, groupId: rec.groupId, patternId: rec.id }))
+      const firstOld = features.findIndex(f => f.patternId === rec.id)
+      const kept = features.filter(f => f.patternId !== rec.id).map(f => f.id === rec.id ? rec : f)
+      const at = firstOld >= 0 ? features.slice(0, firstOld).filter(f => f.patternId !== rec.id).length : kept.findIndex(f => f.id === rec.id) + 1
+      const feats = [...kept.slice(0, at), ...copies, ...kept.slice(at)]
+      setFeatures(feats)
+      const target = solids.find(s => s.id === feat.solidId)
+      if (!target) return
+      try {
+        const meshData = await rebuildSolidChain(target, {}, feats)
+        const updated = { ...target, group: replicadMeshToThree(meshData, target.color, target.id) }
+        setSolids(prev => prev.map(s => s.id === target.id ? updated : s))
+        await rebuildDependentMirrors(updated)
+      } catch (err) {
+        setCadError('Pattern failed: ' + (err.message || String(err)))
+        setTimeout(() => setCadError(null), 6000)
+      }
       return
     }
-    resetPattern3D()
+    const solid = solids.find(s => s.id === solidId)
+    const feat = baseFeatureForSolid(solidId)
+    if (!solid || !feat) return
+    let rec
+    if (editRec) {
+      rec = { ...editRec, params }
+      const oldSolidIds = new Set(features.filter(f => f.patternId === rec.id).map(f => f.solidId))
+      setSolids(prev => prev.filter(s => !oldSolidIds.has(s.id)))
+      setFeatures(prev => prev.filter(f => f.patternId !== rec.id && !(f.type === 'smooth' && oldSolidIds.has(f.solidId))).map(f => f.id === rec.id ? rec : f))
+    } else {
+      rec = newPatternRecord(feat, params, false)
+      setFeatures(prev => [...prev, rec])
+    }
+    const priorPos = solid.transform?.position || [0,0,0]
+    const priorRotation = solid.transform?.rotation || null
     try {
-      for (let i = 1; i < offsets.length; i++) {
-        const { dx, dy, dz } = offsets[i]
-        const newTransform = { position: [priorPos[0]+dx, priorPos[1]+dy, priorPos[2]+dz], rotation: priorRotation }
-        await createTransformedCopy(solid, feat, { position: [dx,dy,dz] }, newTransform, f => `${f.name} Pattern ${i}`, true)
+      for (let i = 0; i < steps.length; i++) {
+        const st = steps[i]
+        let newTransform
+        if (st.position) {
+          const d = st.position
+          newTransform = { position: [priorPos[0]+d[0], priorPos[1]+d[1], priorPos[2]+d[2]], rotation: priorRotation }
+        } else {
+          const r = st.rotation
+          const Rdelta = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(r.axis[0], r.axis[1], r.axis[2]), THREE.MathUtils.degToRad(r.angleDeg))
+          const Rnew = Rdelta.multiply(rotationToQuat(priorRotation))
+          newTransform = { position: priorPos, rotation: quatToAxisAngle(Rnew) }
+        }
+        await createTransformedCopy(solid, feat, st, newTransform, f => `${f.name} Pattern ${i + 1}`, true, rec)
       }
     } catch (err) {
       setCadError('Pattern failed: ' + (err.message || String(err)))
@@ -8736,11 +8865,40 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
   }
 
+  // ✎ on a Pattern row: the Pattern options open with its own numbers; ✓ Update
+  // re-makes the copies (a circular one keeps its centre and axis).
+  function handleEditPattern(recId) {
+    const rec = features.find(f => f.id === recId)
+    if (!rec) return
+    const src = features.find(f => f.id === rec.sourceId)
+    const refuse = msg => { setCadError(msg); setTimeout(() => setCadError(null), 7000) }
+    if (!src) return refuse('The feature this pattern repeats has been deleted, so the pattern can\'t be changed.')
+    if (src.joinedInto) return refuse(`${src.name} is part of a Join now, so its pattern can't be changed.`)
+    const users = patternUsers(rec)
+    if (users.length) return refuse(`${users[0].name} is built on this pattern's copies — delete it first to change the pattern.`)
+    activatePattern3DTool()
+    setPattern3dEditId(recId)
+    setPattern3dDefaultAxes(patternDefaultAxes())
+    if (rec.isCut) { setPattern3dCutFeatId(src.id); setPattern3dBounds(cutProfileBoundsMm(src)) }
+    else setPattern3dBounds(viewport3dRef.current?.getSolidBoundsMm(src.solidId) || null)
+    setPattern3dSel(src.solidId)
+    setPattern3dShowPanel(true)
+  }
+  // 👁 on a Pattern row: hide / show every copy.
+  function handleTogglePatternVisible(recId) {
+    const ids = new Set(features.filter(f => f.patternId === recId).map(f => f.solidId))
+    const allHidden = solids.filter(s => ids.has(s.id)).every(s => s.hidden)
+    setSolids(prev => prev.map(s => ids.has(s.id) ? { ...s, hidden: !allHidden } : s))
+  }
+
   // Circular can't collect a 3D pivot in a modal — stash the panel's
   // numbers and open the interactive axis-pick step instead of committing.
   function handlePatternPanelConfirm(params) {
+    const editRec = pattern3dEditId ? features.find(f => f.id === pattern3dEditId) : null
     if (params.mode === 'rectangular') {
-      commitRectangularPattern(params)
+      runPattern(params)
+    } else if (editRec?.params?.axis) {
+      runPattern({ ...params, axis: editRec.params.axis, pivot: editRec.params.pivot })
     } else {
       setPattern3dParams(params)
       setPattern3dShowPanel(false)
@@ -8756,6 +8914,8 @@ const App3D = forwardRef(function App3D(props, ref) {
     bounds: pattern3dBounds,
     defaultAxes: pattern3dDefaultAxes,
     color: '#4DB6AC',
+    initial: pattern3dEditId ? features.find(f => f.id === pattern3dEditId)?.params || null : null,
+    keepsAxis: !!(pattern3dEditId && features.find(f => f.id === pattern3dEditId)?.params?.axis),
   })
 
   // Circular axis pick — same raycastSolidEdges+getEdgeSnapCandidates pass
@@ -8787,31 +8947,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     // Falls back to world Z when the pick has no circular-edge normal to
     // offer — surfaced in the hint text below, not a silent guess.
     const axis = pattern3dAxisHover.axis || { x:0, y:0, z:1 }
-    const solidId = pattern3dSel
-    const solid = solids.find(s => s.id === solidId)
-    const feat = baseFeatureForSolid(solidId)
-    if (!solid || !feat) { resetPattern3D(); return }
-    const stepAngleDeg = circularStepAngleDeg(params.specifyVia, params.count, params.stepAngleDeg, params.totalAngleDeg)
-    const angles = buildCircularAngles(params.count, stepAngleDeg, params.reversed)
-    if (pattern3dCutFeatId) {
-      commitCutoutPattern(pattern3dCutFeatId, angles.slice(1).map(a => [{ type: 'rotate', angleDeg: a, axis: [axis.x, axis.y, axis.z], pivot }]))
-      return
-    }
-    const priorPos = solid.transform?.position || [0,0,0]
-    const priorRotation = solid.transform?.rotation || null
-    resetPattern3D()
-    try {
-      for (let i = 1; i < angles.length; i++) {
-        const Rdelta = new THREE.Quaternion().setFromAxisAngle(new THREE.Vector3(axis.x, axis.y, axis.z), THREE.MathUtils.degToRad(angles[i]))
-        const Rnew = Rdelta.multiply(rotationToQuat(priorRotation))
-        const newTransform = { position: priorPos, rotation: quatToAxisAngle(Rnew) }
-        const workerParams = { rotation: { angleDeg: angles[i], axis: [axis.x, axis.y, axis.z], pivot } }
-        await createTransformedCopy(solid, feat, workerParams, newTransform, f => `${f.name} Pattern ${i}`, true)
-      }
-    } catch (err) {
-      setCadError('Pattern failed: ' + (err.message || String(err)))
-      setTimeout(() => setCadError(null), 6000)
-    }
+    await runPattern({ ...params, axis, pivot })
   }
 
   // Reuses the same dot-overlay drawing Snap Move/Set Pivot already use —
@@ -12564,7 +12700,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     const tRestored = performance.now()
     let rebuiltCount = 0
     for (const feat of loadedFeatures) {
-      if (feat.type === 'sketch' || feat.type === 'fillet' || feat.type === 'shell' || feat.type === 'smooth' || feat.operation === 'cutout') continue
+      if (feat.type === 'sketch' || feat.type === 'fillet' || feat.type === 'shell' || feat.type === 'smooth' || feat.type === 'pattern' || feat.operation === 'cutout') continue
       if (feat.joinedInto) continue
       try {
         let meshData = restored.get(feat.solidId)
@@ -13397,7 +13533,37 @@ const App3D = forwardRef(function App3D(props, ref) {
   async function handleDeleteFeature(featureId) {
     const feat = features.find(f => f.id === featureId)
     if (!feat) return
+    // Deleting a pattern is refused while something else is built on a copy.
+    const patUsers = feat.type === 'pattern' ? patternUsers(feat) : []
+    if (patUsers.length) {
+      setCadError(`${patUsers[0].name} is built on this pattern's copies — delete it first.`); setTimeout(() => setCadError(null), 7000)
+      return
+    }
     feat3d.commit(features)
+
+    if (feat.type === 'pattern') {
+      // Deletes the pattern's copies (the original stays).
+      const copies = features.filter(f => f.patternId === feat.id)
+      const ids = new Set([feat.id, ...copies.map(c => c.id)])
+      if (feat.isCut) {
+        for (const targetId of new Set(copies.map(c => c.solidId))) {
+          const baseSolid = solids.find(s => s.id === targetId)
+          if (!baseSolid) continue
+          try {
+            const meshData = await rebuildSolidChain(baseSolid, { skipIds: copies.filter(c => c.solidId === targetId).map(c => c.id) })
+            const updated = { ...baseSolid, group: replicadMeshToThree(meshData, baseSolid.color, baseSolid.id) }
+            setSolids(prev => prev.map(s => s.id === baseSolid.id ? updated : s))
+            await rebuildDependentMirrors(updated)
+          } catch (err) { console.error('Pattern delete restore failed:', err) }
+        }
+        setFeatures(prev => prev.filter(f => !ids.has(f.id)))
+      } else {
+        const sids = new Set(copies.map(c => c.solidId))
+        setSolids(prev => prev.filter(s => !sids.has(s.id)))
+        setFeatures(prev => prev.filter(f => !ids.has(f.id) && !(f.type === 'smooth' && sids.has(f.solidId))))
+      }
+      return
+    }
 
     if (feat.operation === 'join') {
       // Un-join: restore each member to its own independent, editable solid,
@@ -17543,6 +17709,8 @@ const App3D = forwardRef(function App3D(props, ref) {
         onEditSketch={handleEditSketch}
         onToggleVisible={handleToggleSketchVisible}
         onDelete={handleDeleteFeature}
+        onEditPattern={handleEditPattern}
+        onTogglePatternVisible={handleTogglePatternVisible}
         onRename={handleRenameFeature}
         onEditDepth={handleEditExtrudeDepth}
         onEditExtent={handleEditExtent}

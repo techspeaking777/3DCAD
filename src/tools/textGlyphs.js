@@ -1,6 +1,6 @@
 // Text → sketch geometry, shared by the 3D sketch's Text tool (its options
 // live in the sketch-tool ribbon, with a live preview under the mouse) and
-// the Drawing tab's TextPanel. Fonts are parsed with opentype.js, loaded from
+// the Drawing tab's Text tool (also ribbon + preview). Fonts are parsed with opentype.js, loaded from
 // a CDN on first use (no npm dependency).
 
 // ── Bezier helpers ────────────────────────────────────────────────────────────

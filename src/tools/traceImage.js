@@ -1,6 +1,6 @@
 // Image → outline tracing, shared by the 3D sketch's Trace tool (options in
 // the sketch-tool ribbon, live preview under the mouse) and the Drawing tab's
-// TracerPanel.
+// Trace tool (the same ribbon row).
 
 // Douglas-Peucker (iterative — no stack overflow)
 export function douglasPeucker(pts, eps) {

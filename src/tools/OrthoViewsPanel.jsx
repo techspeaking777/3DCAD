@@ -7,7 +7,7 @@ const DEFAULT_VIEWS = ['front', 'top', 'right']
 
 // Three-step wizard: pick solids (from the live 3D project via getSolidIds,
 // an imperative call up into App3D — see AppShell.jsx) -> pick views ->
-// Generate. Modal-overlay shell matches TracerPanel.jsx's convention.
+// Generate. A modal-overlay panel.
 export default function OrthoViewsPanel({ getSolidIds, pageConfig, onGenerate, onClose }) {
   const [solidList, setSolidList] = useState([])
   const [selectedSolids, setSelectedSolids] = useState([])

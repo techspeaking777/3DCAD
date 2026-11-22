@@ -686,6 +686,8 @@ function buildBaseWorkerParams(solid) {
     draftAngleDeg: solid.draftAngleDeg || 0,
     draftDirection: solid.draftDirection || 'out',
     ...facePlaneParams(solid.facePlane),
+    // Extrude up to a body's face (the worker trims to that body; depthMm unused).
+    ...(solid.toBodyId != null ? { toBodyId: solid.toBodyId } : {}),
   }
 }
 
@@ -1870,6 +1872,8 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                         ? (feat.revolveAxis ? `${feat.angleDeg ?? 360}°` : feat.extentMode==='through' ? '∞ through-all' : `${feat.depthMm||'?'}mm`)
                         : feat.operation==='revolve'
                         ? `${feat.angleDeg ?? 360}°`
+                        : feat.toBodyId != null
+                        ? `up to ${features.find(f => f.solidId === feat.toBodyId && f.type === 'extrude' && f.id !== feat.id)?.name || 'a body'}`
                         : `${feat.depthMm||'?'}mm`
                       } · {feat.operation==='cutout' && feat.revolveAxis ? 'revolve cutout' : feat.operation==='import' ? 'STEP import' : (feat.operation||'extrude')}
                       {feat.operation==='cutout' && !feat.revolveAxis && feat.cutDirection && feat.cutDirection!=='both'
@@ -10531,6 +10535,21 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   async function rebuildDependentMirrors(solid) {
     await rebuildPatternCopies(solid)
+    // Extrudes that run up to this body re-trim to its new surface.
+    for (const f of features.filter(g => g.toBodyId === solid.id && isBodyOwner(g) && !g.joinedInto)) {
+      const s = solids.find(x => x.id === f.solidId)
+      if (!s) continue
+      try {
+        const meshData = await rebuildSolidChain({ ...featureToTempSolid(f), color: s.color }, {}, features)
+        const updated = { ...s, group: replicadMeshToThree(meshData, s.color, s.id) }
+        setSolids(prev => prev.map(x => x.id === s.id ? updated : x))
+        setBrokenEntry(f.id, null)
+        await rebuildDependentMirrors(updated)
+      } catch (err) {
+        console.warn('Extrude up to a body could not re-trim:', err)
+        setBrokenEntry(f.id, brokenStepReason(f, err))
+      }
+    }
     const dependents = features.filter(f => f.operation === 'mirror' && f.sourceSolidId === solid.id)
     if (dependents.length === 0) return
     // buildBaseWorkerParams returns null for a join/mirror source — see
@@ -10641,7 +10660,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     return {
       id: feat.solidId, operation: feat.operation, profilePts: feat.profilePts,
       depthMm: feat.depthMm, direction: feat.direction, planeId: feat.planeId, facePlane: feat.facePlane,
-      draftAngleDeg: feat.draftAngleDeg, draftDirection: feat.draftDirection,
+      draftAngleDeg: feat.draftAngleDeg, draftDirection: feat.draftDirection, toBodyId: feat.toBodyId,
       revolveAxis: feat.revolveAxis, angleDeg: feat.angleDeg, revolveReverse: feat.revolveReverse,
       // Loft has none of the above (no single profilePts/depthMm/planeId) —
       // its own basis + ordered profile list instead, same fields
@@ -11191,7 +11210,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   // face being pointed at (at that spot, for a tilted face). Null off the bodies.
   function extrudeFaceSnap(e, vp, p) {
     const hit = vp.raycastSolidFace?.(e.clientX, e.clientY)
-    return hit ? { s: signedDepthTo(hit.point, p), point: hit.point } : null
+    return hit ? { s: signedDepthTo(hit.point, p), point: hit.point, solidId: hit.solidId } : null
   }
 
   // Orange dot at the snapped point, drawn on top of the extrude preview.
@@ -12017,6 +12036,27 @@ const App3D = forwardRef(function App3D(props, ref) {
           depthInput: String(Math.round(Math.max(0.1, Math.abs(snap.s) * (both ? 2 : 1)) * 100) / 100),
           direction: both ? 'both' : (snap.s >= 0 ? 'front' : 'back'),
         }
+        // A curved / sloped face (or a flat one not square to the extrude):
+        // extrude UP TO that body — the worker trims the extrude to its surface
+        // (2026-11-22). A flat face square to it keeps the exact depth. Plain
+        // extrudes one way only (not cuts, not Both ways).
+        if (extrudeTool === 'extrude' && !both && snap.solidId != null && !String(snap.solidId).startsWith('__')) {
+          ;(async () => {
+            const nrm = p.facePlane?.normal ? [p.facePlane.normal.x, p.facePlane.normal.y, p.facePlane.normal.z]
+              : ({ XY:[0,0,1], XZ:[0,-1,0], YZ:[1,0,0] }[p.planeId] || [0,0,1])
+            let kind = null
+            try { kind = (await cadEngine.faceKind({ solidId: snap.solidId, point: snap.point, normal: nrm })).faceKind } catch { /* plain depth */ }
+            const fin = kind && !(kind.type === 'PLANE' && kind.parallel) ? { ...next, toBodyId: snap.solidId } : next
+            extrudeStateRef.current = fin
+            setExtrudeState(fin)
+            setSolids(prev => prev.filter(s => s.id!=='__preview__'))
+            previewSolidRef.current = null
+            const pc = vp?.getExtrudePreviewCanvas()
+            if (pc) { const ctx=pc.getContext('2d'); ctx.setTransform(1,0,0,1,0,0); ctx.clearRect(0,0,pc.width,pc.height) }
+            commitExtrude(fin)
+          })()
+          return true
+        }
         extrudeStateRef.current = next
         setExtrudeState(next)
       }
@@ -12203,11 +12243,11 @@ const App3D = forwardRef(function App3D(props, ref) {
     // body), just drop the sign.
     const setDepthText = raw => {
       const neg = /^\s*-/.test(raw) && parseFloat(raw) < 0
-      if (!neg) { updateExtrudeState(() => ({ depthInput: raw, depthLocked: true })); return }
+      if (!neg) { updateExtrudeState(() => ({ depthInput: raw, depthLocked: true, toBodyId: null })); return }
       const size = raw.replace(/^\s*-/, '')
       updateExtrudeState(prev => (prev.direction === 'both' || faceCut)
-        ? { depthInput: size, depthLocked: true }
-        : { depthInput: size, depthLocked: true, direction: prev.direction === 'back' ? 'front' : 'back', directionLocked: true })
+        ? { depthInput: size, depthLocked: true, toBodyId: null }
+        : { depthInput: size, depthLocked: true, toBodyId: null, direction: prev.direction === 'back' ? 'front' : 'back', directionLocked: true })
     }
     const apply = () => {
       const vp = viewport3dRef.current
@@ -12283,6 +12323,9 @@ const App3D = forwardRef(function App3D(props, ref) {
         onClick: () => updateExtrudeState(prev => ({ direction: prev.direction === 'both' ? 'front' : prev.direction, directionLocked: false })) },
       { label: 'Both ways', enabled: true, active: !oneWay, onClick: () => updateExtrudeState(() => ({ direction: 'both' })) },
       ...(!through ? [{ label: '⇥ To face', enabled: true, active: !!st.toFace, onClick: toggleToFace }] : []),
+      // Editing an extrude that runs up to a body: say so; ✕ keeps the depth instead.
+      ...(st.toBodyId != null && !isCut ? [{ label: `⇥ up to ${baseFeatureForSolid(st.toBodyId)?.name || 'body'}  ✕`, enabled: true, active: true,
+        title: 'It runs up to that body\'s surface — click to use the depth in the box instead', onClick: () => updateExtrudeState(() => ({ toBodyId: null })) }] : []),
       ...(!isCut ? [{ divider: true }] : []),
       ...(!isCut ? [{ node: (
         <div style={field()} title="Draft angle — tapers the side walls. 0 = straight walls">
@@ -12302,7 +12345,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           ))}
         </div>
       ) }] : []),
-      ...(!isCut && joinableBodyId != null && !editingFeatureId ? [
+      ...(!isCut && (joinableBodyId != null || (st.toFace && extrudeTool === 'extrude')) && !editingFeatureId ? [
         { divider: true },
         { label: 'New body', enabled: true, active: !st.joinBody, onClick: () => updateExtrudeState(() => ({ joinBody: false })) },
         { label: 'Join to body', enabled: true, active: !!st.joinBody, onClick: () => updateExtrudeState(() => ({ joinBody: true })) },
@@ -12851,7 +12894,9 @@ const App3D = forwardRef(function App3D(props, ref) {
     // Capture all state before clearing (setExtrudeState(null) makes extrudeState stale)
     const editingId = editingFeatureId
     // "Join to body" only applies to a brand-new plain extrude on a body's face.
-    const joinTargetId = (state.joinBody && !editingId && !isCutout) ? (facePlane?.solidId ?? null) : null
+    // Extrude up to a body's face (To face on a curved / sloped face) — plain extrudes only.
+    const toBodyId = (!isCutout && !revolveAxis && state.direction !== 'both') ? (state.toBodyId ?? null) : null
+    const joinTargetId = (state.joinBody && !editingId && !isCutout) ? (toBodyId ?? facePlane?.solidId ?? null) : null
     feat3d.commit(features)
     hiddenEditSolidRef.current = null   // committed — new solid replaces the hidden one
     setExtrudeState(null)
@@ -13071,7 +13116,7 @@ const App3D = forwardRef(function App3D(props, ref) {
         const rebuiltMembers = []
         for (const member of groupMembers) {
           const memberPts = member.profilePts
-          const newMember = { ...member, depthMm, direction, extentMode, draftAngleDeg, draftDirection }
+          const newMember = { ...member, depthMm, direction, extentMode, draftAngleDeg, draftDirection, toBodyId: toBodyId ?? undefined }
           if (member.transform) newMember.transform = await keepMoveAfterEdit(featureToTempSolid(member), featureToTempSolid(newMember), member.transform)
           const newRec = featureToTempSolid(newMember)
           const follow = await followBodyEdit(featureToTempSolid(member), newRec, featsNow)
@@ -13088,7 +13133,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           // (which uses this same filter+push pattern) happened to re-add it.
           const solidRec = {
             id: member.solidId, group, planeId: member.planeId, operation: 'extrude',
-            direction, depth: mmToPx(depthMm), depthMm, draftAngleDeg, draftDirection,
+            direction, depth: mmToPx(depthMm), depthMm, draftAngleDeg, draftDirection, toBodyId: toBodyId ?? undefined,
             profilePts: memberPts, color: member.color, facePlane: member.facePlane,
           }
           rebuiltMembers.push(solidRec)
@@ -13144,6 +13189,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           const solidId = reuse ? editingFeat.solidId : Date.now() + Math.random()
           const memberWorkerParams = {
             pts: profPts, depthMm, planeId, direction, draftAngleDeg, draftDirection,
+            ...(toBodyId != null ? { toBodyId } : {}),
             circle: profPts.circleMeta || null,  // true circle → real curve, not a polygon prism
             ...(facePlane ? {
               normal: [facePlane.normal.x, facePlane.normal.y, facePlane.normal.z], ...(facePlane.free ? { freePlane: true } : {}),
@@ -13238,11 +13284,11 @@ const App3D = forwardRef(function App3D(props, ref) {
             id: reuse ? editingId : `extrude-${solidId}`, type:'extrude', name: editingFeat?.name || nextExtrudeName(), groupId,
             solidId, sketchId: lastSketch?.id || null,
             depthMm, direction, extentMode, draftAngleDeg, draftDirection, color, operation:'extrude', planeId,
-            profilePts: profPts, facePlane, ...sketchGeom,
+            profilePts: profPts, facePlane, ...sketchGeom, toBodyId: toBodyId ?? undefined,
             ...(reuse && keptTransform ? { transform: keptTransform } : {}),
           })
           newSolidObjs.push({ id: solidId, planeId, operation:'extrude', direction, depth: mmToPx(depthMm), depthMm,
-            draftAngleDeg, draftDirection, profilePts: profPts, color, facePlane })
+            draftAngleDeg, draftDirection, profilePts: profPts, color, facePlane, toBodyId: toBodyId ?? undefined })
           // Only the plain single-profile case supports dependent mirrors
           // today (matches the pre-existing behavior this branch replaces —
           // a multi-body group was never mirror-able, unchanged here).
@@ -13471,6 +13517,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       // features saved before draft support existed.
       draftAngleInput: String(feat.draftAngleDeg ?? 0),
       draftDirection:  feat.draftDirection || 'out',
+      toBodyId:      feat.toBodyId ?? null,
       armed:         true,
       centroid,
       sketchPlane:   feat.facePlane || feat.planeId,

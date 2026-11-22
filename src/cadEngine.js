@@ -30,7 +30,7 @@ class CadEngine {
       )
 
       this._worker.onmessage = (e) => {
-        const { type, id, faces, edges, stlBlob, stepBlob, dxfData, orthoViews, soften, softenEdges, filletEdges, filletMax, snapshots, restored, health, diagnostics, cleared, relocated, centers, message } = e.data
+        const { type, id, faces, edges, stlBlob, stepBlob, dxfData, orthoViews, soften, softenEdges, filletEdges, filletMax, snapshots, restored, health, diagnostics, cleared, relocated, centers, faceKind, message } = e.data
         const { chain, filletPartial } = e.data
 
         if (type === 'ready') {
@@ -72,6 +72,7 @@ class CadEngine {
             cleared ? { cleared } :
             relocated ? { relocated } :
             centers ? { centers } :
+            faceKind !== undefined ? { faceKind } :
             { faces, edges, ...(soften ? { soften } : {}), ...(filletPartial ? { filletPartial } : {}) }
           )
         } else if (type === 'error') {
@@ -131,6 +132,11 @@ class CadEngine {
 
   /** Round edges of a solid as much as each will take — params: {solidId, radius (mm, the target), minRadius?, edges?:[{edgeId, point:[x,y,z]},...] (just these; default every edge), keepFacePoints?:[[x,y,z],...] (faces whose outline edges stay sharp), base?}. Resolves {faces, edges, soften:{rounds:[{radius, edgePoints}], total, skipped, leftover:[{edgeId, point}], timedOut}}. */
   /** Model health readout — params: {solidIds}. Resolves {health:[{solidId, faces, edges, faceTypes, edgeTypes, tinyEdges, minEdge, tinyFaces, minFace, solids, valid, volume} | {solidId, error}]}. */
+  /** The face at a point on a body — params {solidId, point:[x,y,z] mm, normal:[x,y,z]}. Resolves {faceKind: {type:'PLANE'|'CYLINDER'|…, parallel} | null}. */
+  async faceKind(params) {
+    return this._send('faceKind', params)
+  }
+
   async shapeHealth(params) {
     return this._send('shapeHealth', params)
   }

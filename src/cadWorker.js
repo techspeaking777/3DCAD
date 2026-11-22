@@ -1,6 +1,6 @@
 import opencascade from 'replicad-opencascadejs/src/replicad_single.js'
 import opencascadeWasm from 'replicad-opencascadejs/src/replicad_single.wasm?url'
-import { setOC, EdgeFinder, ProjectionCamera, Sketcher, CompoundSketch, Plane, makePlane, sketchCircle, sketchHelix, getOC, cast, localGC, FaceFinder, Vector, importSTEP, deserializeShape, makeBSplineApproximation, assembleWire, genericSweep, DistanceQuery, makeVertex } from 'replicad'
+import { setOC, EdgeFinder, ProjectionCamera, Sketcher, CompoundSketch, Plane, makePlane, sketchCircle, sketchHelix, getOC, cast, localGC, FaceFinder, Vector, importSTEP, deserializeShape, makeBSplineApproximation, makeCompound, assembleWire, genericSweep, DistanceQuery, makeVertex } from 'replicad'
 import { projectedProfilePlane, dedupePoints3d } from './tools/sweepProject.js'
 import { springFrame } from './tools/springMath.js'
 
@@ -1721,6 +1721,29 @@ self.onmessage = async function(e) {
       self.postMessage({ type:'result', id, centers })
       return
     }
+    // What kind of face is at a point on a body (Extrude's To face: a flat face
+    // square to the extrude keeps the plain depth, anything else extrudes up
+    // to the body). The point comes off the display mesh, so search outwards.
+    if (type==='faceKind') {
+      const shape = shapeStore.get(params.solidId)
+      let faceKind = null
+      if (shape && !shape.isNull) {
+        for (const tol of [0.2, 1, 3]) {
+          const faces = new FaceFinder().withinDistance(tol, params.point).find(shape)
+          if (!faces.length) continue
+          const f = faces[0]
+          faceKind = { type: f.geomType, parallel: false }
+          if (f.geomType === 'PLANE' && params.normal) {
+            const n = f.normalAt()
+            faceKind.parallel = Math.abs(n.x * params.normal[0] + n.y * params.normal[1] + n.z * params.normal[2]) > 0.9999
+          }
+          for (const x of faces) x.delete?.()
+          break
+        }
+      }
+      self.postMessage({ type:'result', id, faceKind })
+      return
+    }
     if (type==='shapeHealth') {
       const health = []
       for (const solidId of params.solidIds) {
@@ -3186,7 +3209,55 @@ function holesInFace({ pts, draftAngleDeg }) {
   return !draftAngleDeg && !!pts?.holes?.length
 }
 
-function buildExtrude({ pts, depthMm, planeId, direction='both',
+// Extrude UP TO A BODY (2026-11-22, Fusion's "Extent: To Object"): `toBodyId`
+// = the solidId of the body whose (curved, sloped…) face it runs to. The
+// profile is extruded far past that body, the body is cut away, and only the
+// piece(s) still touching the sketch plane are kept — so the end follows the
+// body's surface exactly. Saved on the feature, so every rebuild re-trims to
+// the body as it is then (the body is built earlier in the feature order).
+function buildExtrude(params) {
+  if (params.toBodyId != null && !params.isCut) return extrudeToBody(params)
+  return buildExtrudePlain(params)
+}
+
+function extrudeToBody(params) {
+  const target = shapeStore.get(params.toBodyId)
+  if (!target || target.isNull) throw new Error('the body it extrudes up to is not there any more')
+  const plane = buildProfilePlane(params.planeId, 0, params.normal, params.origin, params.uAxis)
+  const z = plane.zDir, o = plane.origin
+  const sign = params.direction === 'back' ? -1 : 1
+  const along = p => ((p[0] - o.x) * z.x + (p[1] - o.y) * z.y + (p[2] - o.z) * z.z) * sign
+  const corners = b => { const out = []; for (const x of [b[0][0], b[1][0]]) for (const y of [b[0][1], b[1][1]]) for (const w of [b[0][2], b[1][2]]) out.push([x, y, w]); return out }
+  const bb = target.boundingBox; const tb = bb.bounds; bb.delete?.()
+  const far = Math.max(...corners(tb).map(along))
+  if (!(far > 0.05)) throw new Error('that body is on the other side of the sketch')
+  const L = far + 2
+  const prism = buildExtrudePlain({ ...params, toBodyId: undefined, depthMm: L, direction: sign > 0 ? 'front' : 'back' })
+  let cut
+  try { cut = cutWithFuzzy(prism, target, FUSE_FUZZY_TOL) }
+  catch { throw new Error('the shape does not reach that body') }
+  // Keep only the pieces that start at the sketch plane; anything that came
+  // out the far side of the body is dropped.
+  const oc = getOC()
+  const keep = []
+  const ex = new oc.TopExp_Explorer_2(cut.wrapped, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)
+  for (; ex.More(); ex.Next()) {
+    const s = cast(ex.Current())
+    const b = s.boundingBox; const sb = b.bounds; b.delete?.()
+    const d = corners(sb).map(along)
+    if (Math.min(...d) < 0.05) keep.push({ s, hi: Math.max(...d) })
+  }
+  ex.delete()
+  if (!keep.length) throw new Error('nothing is left between the sketch and that body')
+  // A piece that runs the whole way out means part of the profile missed the body.
+  if (keep.some(k => k.hi > L - 0.5)) throw new Error('part of the shape misses that body and would go straight past it — make the shape sit over the body, or set a depth instead')
+  if (keep.length === 1) return keep[0].s
+  // More than one piece is real (e.g. a sketch plane that cuts INTO the body
+  // leaves just the slivers beside it) — kept together as one body.
+  return makeCompound(keep.map(k => k.s))   // fresh pieces — makeCompound may free them
+}
+
+function buildExtrudePlain({ pts, depthMm, planeId, direction='both',
                         normal, origin, uAxis, vAxis, isCut=false, circle=null,
                         draftAngleDeg=0, draftDirection='out', freePlane=false }) {
   if (!circle && (!pts||pts.length<3)) throw new Error('Need ≥3 pts')

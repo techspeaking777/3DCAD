@@ -350,7 +350,7 @@ export function detectProfiles(lines, arcs, planeId, circles=[], splines=[]) {
   })
 
   // Closed splines (currently only produced by the Text tool's font-outline
-  // import, see TextPanel.jsx) are already closed loops — use their points
+  // import, see textGlyphs.js) are already closed loops — use their points
   // directly for polyline splines, or sample the Catmull-Rom curve for
   // hand-drawn closed splines. resolveNestedHoles below now finds a hole
   // contour (e.g. a letter's counter in O/A/8/etc.) by pure geometric
@@ -386,7 +386,7 @@ export function detectProfiles(lines, arcs, planeId, circles=[], splines=[]) {
   return resolveNestedHoles(profiles)
 }
 
-// A Text letter contour (TextPanel's `glyph` = { segs, samples }) back to its
+// A Text letter contour (textGlyphs' `glyph` = { segs, samples }) back to its
 // font's exact curves. Each 'Q'/'C' span was sampled at t = i/samples, so its
 // control points are solved back from two of its own points — and because Move /
 // Rotate / Scale / Mirror move the points, the curves follow them exactly.

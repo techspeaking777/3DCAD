@@ -30,6 +30,7 @@ export function featureNeeds(feat, feats) {
   const addBody = solidId => { const b = baseFeatureOf(solidId, feats); if (b && b.id !== feat.id) need.add(b.id) }
   if (!isBodyOwner(feat)) addBody(feat.solidId)                       // cutout / fillet / shell
   if (feat.operation === 'mirror') addBody(feat.sourceSolidId)
+  if (feat.toBodyId != null) addBody(feat.toBodyId)                  // an extrude up to a body's face
   if (feat.operation === 'join') for (const id of feat.memberFeatureIds || []) if (id !== feat.id) need.add(id)
   if (feat.planeId === 'face' && feat.facePlane?.solidId != null) addBody(feat.facePlane.solidId)
   if (feat.patternOf != null && feat.patternOf !== feat.id && feats.some(f => f.id === feat.patternOf)) need.add(feat.patternOf)

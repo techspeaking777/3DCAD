@@ -1769,7 +1769,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                     <div style={{width:8,height:8,borderRadius:'50%',
                       background:feat.color||'#FFEE88', flexShrink:0}}/>
                     <span style={{color:'#8fa0b8', fontSize:10}}>
-                      {feat.booleanOp==='subtract' ? 'subtract' : 'join'} · {(feat.memberFeatureIds||[]).length} bodies
+                      {feat.booleanOp==='subtract' ? 'subtract' : 'join'} · {(feat.memberFeatureIds||[]).filter(id => features.find(f => f.id === id)?.type !== 'pattern').length} bodies
                     </span>
                   </div>
                 </div>
@@ -9030,7 +9030,9 @@ const App3D = forwardRef(function App3D(props, ref) {
     // on shapeStore already being warm", which always holds for a currently-
     // rendered join result). There was no technical reason left to exclude it.
     if (!feat) return
-    const ids = feat.groupId ? features.filter(f => f.groupId === feat.groupId).map(f => f.id) : [feat.id]
+    // A pattern's copies share a groupId with its Pattern record, which is not a
+    // body — keep it out (it used to be joined in, and the file broke on reopen).
+    const ids = feat.groupId ? features.filter(f => f.groupId === feat.groupId && f.type !== 'pattern').map(f => f.id) : [feat.id]
     setJoinSel(prev => {
       const allSelected = ids.every(id => prev.includes(id))
       return allSelected ? prev.filter(id => !ids.includes(id)) : [...new Set([...prev, ...ids])]
@@ -9155,7 +9157,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (!feat) return
     if (!subtractTargetId) { setSubtractTargetId(feat.id); setSubtractHoverSolidId(null); return }
     if (feat.id === subtractTargetId) { setSubtractTargetId(null); return }   // click it again to pick another
-    const ids = feat.groupId ? features.filter(f => f.groupId === feat.groupId && f.id !== subtractTargetId).map(f => f.id) : [feat.id]
+    const ids = feat.groupId ? features.filter(f => f.groupId === feat.groupId && f.id !== subtractTargetId && f.type !== 'pattern').map(f => f.id) : [feat.id]
     setSubtractToolIds(prev => {
       const allSelected = ids.every(id => prev.includes(id))
       return allSelected ? prev.filter(id => !ids.includes(id)) : [...new Set([...prev, ...ids])]
@@ -10739,8 +10741,26 @@ const App3D = forwardRef(function App3D(props, ref) {
     // whole time this join has existed), only reconstructable from its own
     // sibling member's feature entry, which the sort + rebuiltSolids below
     // make available before the mirror branch needs it.
-    const memberFeats = (joinFeat.memberFeatureIds || []).map(id => feats.find(f => f.id === id)).filter(Boolean)
-      .sort((a, b) => (a.operation === 'mirror') - (b.operation === 'mirror'))
+    // (Pattern records were wrongly listed as members by older joins — not bodies, skipped.)
+    const memberFeatsRaw = (joinFeat.memberFeatureIds || []).map(id => feats.find(f => f.id === id)).filter(f => f && f.type !== 'pattern')
+    // Members can need EACH OTHER: an extrude up to a body (toBodyId) needs that
+    // body, a pattern copy (patternOf) its original. Those are built first and
+    // kept in the worker (2026-11-23 — Roverwheel: grousers up to the tyre +
+    // their pattern copies + the tyre in one Join broke on reopen).
+    const memberDeps = f => [f.toBodyId, f.patternOf != null ? feats.find(g => g.id === f.patternOf)?.solidId : null]
+      .filter(id => id != null && id !== f.solidId && memberFeatsRaw.some(m => m.solidId === id))
+    const neededByMember = new Set(memberFeatsRaw.flatMap(memberDeps))
+    const depthMemo = new Map()
+    const memberDepth = (f, seen = new Set()) => {
+      if (depthMemo.has(f.id)) return depthMemo.get(f.id)
+      if (seen.has(f.id)) return 0
+      seen.add(f.id)
+      const d = Math.max(0, ...memberDeps(f).map(id => 1 + memberDepth(memberFeatsRaw.find(m => m.solidId === id), seen)))
+      depthMemo.set(f.id, d)
+      return d
+    }
+    const memberFeats = [...memberFeatsRaw]
+      .sort((a, b) => ((a.operation === 'mirror') - (b.operation === 'mirror')) || (memberDepth(a) - memberDepth(b)))
     const members = []
     const rebuiltSolids = []
     for (const mf of memberFeats) {
@@ -10765,7 +10785,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       } else {
         const tempSolid = featureToTempSolid(mf)
         rebuiltSolids.push(tempSolid)
-        if (mf.transform) {
+        if (mf.transform || mf.patternStep || mf.toBodyId != null || neededByMember.has(mf.solidId)) {
           // A moved/rotated member (always the case for a Subtract's hole body):
           // base+ops alone rebuild it where it was first drawn, so rebuild it in
           // the worker with its transform baked in and reference that instead.
@@ -10777,7 +10797,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       }
     }
     // A Subtract's member order matters (target first, then the hole bodies), but
-    // the loop above builds mirrors last — put them back in the order they were picked.
+    // the loop above builds mirrors / needed bodies first — put them back in the order they were picked.
     if (joinFeat.booleanOp === 'subtract') {
       const order = (joinFeat.memberFeatureIds || []).map(id => feats.find(f => f.id === id)?.solidId)
       members.sort((a, b) => order.indexOf(a.solidId) - order.indexOf(b.solidId))
@@ -13645,7 +13665,8 @@ const App3D = forwardRef(function App3D(props, ref) {
       // member of this same join (e.g. joining an extrusion to its own
       // mirror) — that source won't be back in `solids` until its own turn
       // in this loop restores it, so mirrors must always go last.
-      const memberFeats = (feat.memberFeatureIds || []).map(id => features.find(f => f.id === id)).filter(Boolean)
+      const allMembers = (feat.memberFeatureIds || []).map(id => features.find(f => f.id === id)).filter(Boolean)
+      const memberFeats = allMembers.filter(f => f.type !== 'pattern')   // a wrongly listed Pattern record: unlock only
         .sort((a, b) => (a.operation === 'mirror') - (b.operation === 'mirror'))
 
       const restored = []
@@ -13672,7 +13693,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       setSolids(prev => [...prev.filter(s => s.id !== feat.solidId), ...restored])
       setFeatures(prev => prev
         .filter(f => f.id !== featureId && !dependentIds.includes(f.id))
-        .map(f => memberFeats.some(m => m.id === f.id) ? { ...f, joinedInto: undefined } : f))
+        .map(f => allMembers.some(m => m.id === f.id) ? { ...f, joinedInto: undefined } : f))
       return
     }
 

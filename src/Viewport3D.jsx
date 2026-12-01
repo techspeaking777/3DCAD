@@ -668,11 +668,11 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
 
         // Sketch-orientation preview for a hovered face: the face's bounding
         // rectangle drawn ON the sketch plane (not the solid), with a thick
-        // green line along its BOTTOM side and a yellow dot at that line's
+        // orange line along its BOTTOM side and a yellow dot at that line's
         // start — the sketch's bottom-left corner. It's computed by the very
         // same faceHitToPlane a click uses (honoring a Tab-cycled edge), so what
         // the preview shows is exactly how the sketch opens: dot at the
-        // bottom-left of the screen, green line along the bottom. Tab steps the
+        // bottom-left of the screen, orange line along the bottom. Tab steps the
         // dot through the four corners (the four 90° orientations).
         const drawSketchFrame = (hfNow, faceNormal) => {
           const s0 = stateRef.current
@@ -702,17 +702,24 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
           ctx2.moveTo(bl.x, bl.y); ctx2.lineTo(br.x, br.y); ctx2.lineTo(tr.x, tr.y); ctx2.lineTo(tl.x, tl.y); ctx2.closePath()
           ctx2.fillStyle = 'rgba(76,175,80,0.10)'; ctx2.fill()
           ctx2.strokeStyle = 'rgba(76,175,80,0.7)'; ctx2.lineWidth = 1.5; ctx2.stroke()
-          // Bottom side: the thick green line.
+          // Orange bottom line + arrow (2026-12-02, user): the hovered face is
+          // lit pale green, so a green arrow vanished into it. The border stays
+          // green; a dark edge keeps the arrow readable on any body colour.
+          const BOTTOM = '#FF9800'
+          // Bottom side: the thick line, dark edge first then colour on top.
           ctx2.beginPath(); ctx2.moveTo(bl.x, bl.y); ctx2.lineTo(br.x, br.y)
-          ctx2.strokeStyle = '#4caf50'; ctx2.lineWidth = 5; ctx2.lineCap = 'round'; ctx2.stroke()
-          // Small arrow tip at the far end: sketch +X points this way.
+          ctx2.lineCap = 'round'
+          ctx2.strokeStyle = '#1b1b1b'; ctx2.lineWidth = 8; ctx2.stroke()
+          ctx2.strokeStyle = BOTTOM; ctx2.lineWidth = 5; ctx2.stroke()
+          // Arrow tip at the far end (a bit bigger): sketch +X points this way.
           const dx = br.x - bl.x, dy = br.y - bl.y, len = Math.hypot(dx, dy) || 1
           const ux = dx / len, uy = dy / len
           ctx2.beginPath()
-          ctx2.moveTo(br.x + ux * 7, br.y + uy * 7)
-          ctx2.lineTo(br.x - ux * 3 - uy * 6, br.y - uy * 3 + ux * 6)
-          ctx2.lineTo(br.x - ux * 3 + uy * 6, br.y - uy * 3 - ux * 6)
-          ctx2.closePath(); ctx2.fillStyle = '#4caf50'; ctx2.fill()
+          ctx2.moveTo(br.x + ux * 11, br.y + uy * 11)
+          ctx2.lineTo(br.x - ux * 4 - uy * 8, br.y - uy * 4 + ux * 8)
+          ctx2.lineTo(br.x - ux * 4 + uy * 8, br.y - uy * 4 - ux * 8)
+          ctx2.closePath(); ctx2.fillStyle = BOTTOM; ctx2.fill()
+          ctx2.strokeStyle = '#1b1b1b'; ctx2.lineWidth = 1.5; ctx2.lineJoin = 'round'; ctx2.stroke()
           // Yellow dot: the sketch's bottom-left corner.
           ctx2.beginPath(); ctx2.arc(bl.x, bl.y, 7, 0, Math.PI * 2)
           ctx2.fillStyle = '#FFC107'; ctx2.fill()

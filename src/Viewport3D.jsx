@@ -767,6 +767,14 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
               // what clicking adds" — instead of the generic square.
               strokeLoops(facePickBoundaryLoops({ object: hf.mesh, point: hf.hit.point }, faceNormal), '#4FC3F7', 3)
             } else {
+              // Light up the face itself (2026-12-01, user: with every face the
+              // same colour it was hard to tell which one a click would pick):
+              // pale green fill + a bright outline round just this face.
+              const faceLoops = facePickBoundaryLoops({ object: hf.mesh, point: hf.hit.point }, faceNormal)
+              if (faceLoops?.length) {
+                fillLoops(faceLoops, 'rgba(144, 238, 144, 0.35)')
+                strokeLoops(faceLoops, '#7CFC7C', 3)
+              }
               // The sketch frame: draws the exact orientation a click would
               // give (see drawSketchFrame).
               drawSketchFrame(hf, faceNormal)

@@ -49,6 +49,7 @@ export function boltIconUrl() { return sprites().idle }
 // face / edge" step → the model, otherwise the size box or the ✓ button.
 const WALKED = ['extrude', 'cutout', 'revolve', 'revolve cut']
 const isCut = op => op === 'cutout' || op === 'revolve cut'
+const isLoft = op => op === 'loft' || op === 'loft cutout'
 const AXIS_TOOLS = ['revolve', 'revolve cut', 'spring', 'spring cut']   // need a REV AXIS line
 const NEEDS_BODY = ['cutout', 'revolve cut', 'loft cutout', 'sweep cut', 'spring cut', 'fillet', 'chamfer', 'shell',
   'mirror', 'join', 'subtract', 'move/copy', 'pattern', 'smooth', 'measure', 'stl', 'step', 'dxf']
@@ -63,7 +64,7 @@ function placeFor(rib, box, viewport, info) {
   const op = rib.op.toLowerCase()
   const hint = rib.hint || ''
   const below = sel => {
-    const el = rib.el?.querySelector(sel); if (!el) return null
+    const el = typeof sel === 'string' ? rib.el?.querySelector(sel) : sel; if (!el) return null
     const r = el.getBoundingClientRect()
     const cx = r.left + r.width / 2 - box.left
     // Stand under BOTH ribbons (the sketch-tool row sits under the main one).
@@ -98,6 +99,12 @@ function placeFor(rib, box, viewport, info) {
     if (rib.step === 2) return below('[data-help="commit"]') || home
     return below('[data-help="field"]') || below('[data-help="commit"]') || home
   }
+  if (isLoft(op) && rib.step === 2) {
+    // Sketching → Finish sketch; 2+ shapes → Finish loft; else the distance box (or Next ▶).
+    if (info?.sketching) return below('[data-help="commit"]') || home
+    const next = [...(rib.el?.querySelectorAll('button') || [])].find(b => /^Next/.test(b.textContent))
+    return below('[data-help="commit"]') || below('[data-help="field"]') || below(next) || home
+  }
   if (PLANE_PICK(hint) || (/plane/i.test(rib.stepLabel || '') && !hint)) return atPlanes() || home
   if (MODEL_PICK(hint)) return atModel() || home
   return below('[data-help="field"]') || below('[data-help="commit"]') || home
@@ -123,6 +130,14 @@ function boltLine(rib, hasBody, info) {
         : 'Draw HALF of your shape (like half a vase), then an axis line with REV AXIS here.'
     }
     return 'Looks good! Press ✓ Finish sketch up here.'
+  }
+  if (isLoft(op) && rib.step === 2) {
+    if (info?.sketching) return /^Draw the next/.test(rib.hint || '')
+      ? 'Draw the next shape (or a POINT for a pointed tip), then press ✓ Finish sketch up here.'
+      : 'Draw your first shape, then press ✓ Finish sketch up here.'
+    if (rib.el?.querySelector('[data-help="commit"]')) return 'All done? Press ✓ Finish loft. Or drag / type a distance and press Enter for another shape.'
+    if (rib.el?.querySelector('[data-help="field"]')) return 'Drag in the view, or type how far along the next shape sits, then press Enter.'
+    return 'Press Next ▶ here to add another shape further along.'
   }
   if (!WALKED.includes(op)) return null
   const cut = isCut(op), rev = op.startsWith('revolve')
@@ -172,6 +187,8 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
     lastCount.current = featureCount
   }, [featureCount])
 
+  const walkTimer = useRef(null)
+  useEffect(() => () => clearTimeout(walkTimer.current), [])
   // Re-measure a few times a second (the camera and the ribbon move).
   useEffect(() => {
     const tick = () => {
@@ -185,14 +202,14 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
       const old = spotRef.current
       if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && !!old.flip === !!p.flip) return
       if (old && Math.hypot(old.x - p.x, old.y - p.y) > 12) {
-        setWalking(true); clearTimeout(tick.t); tick.t = setTimeout(() => setWalking(false), 650)
+        setWalking(true); clearTimeout(walkTimer.current); walkTimer.current = setTimeout(() => setWalking(false), 650)
       }
       spotRef.current = p
       setSpot(p)
     }
     tick()
     const id = setInterval(tick, 250)
-    return () => { clearInterval(id); clearTimeout(tick.t) }
+    return () => clearInterval(id)   // the walk timer must still end the walk
   }, [rib, viewportRef])
 
   const [frame, setFrame] = useState(0)

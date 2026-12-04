@@ -16671,6 +16671,7 @@ const App3D = forwardRef(function App3D(props, ref) {
         }}>
           {helperOn && <HelperBot viewportRef={viewport3dRef} featureCount={features.length} onClose={() => setHelperOn(false)}
             info={{
+              sketching: sketchMode,
               hasAxis: sketchMode && lines.some(l => l.style === 'axis' && !l.ghostRef),
               hasSketch: sketchMode && (lines.some(l => l.style !== 'axis' && !l.ghostRef) || circles.some(c => !c.ghostRef) || arcs.some(a => !a.ghostRef) || splines.some(s => !s.ghostRef)),
             }}/>}

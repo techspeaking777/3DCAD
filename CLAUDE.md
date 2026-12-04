@@ -55,6 +55,7 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 
 ## Viewport behaviour
 
+- **Work plane labels** (WorkPlanes.js) are hidden except on the hovered plane (`setPlaneHover`), half-size sprites.
 - **Face vs plane picking**: a body face under the cursor beats a work plane (`faceWins`); Mirror's plane pick keeps nearest-wins (`mirrorPlanePickArmedRef`).
 - **No clicks while the camera tweens** (`cameraMoving()`, 420 ms); mouse-up still passes.
 - **Fit** (F, `zoomToFit`): camera-space fit of visible vertices, resets `camera.zoom`. In a sketch use `fitSketch` → `zoomToWorldPoints` (sketch lines are on the overlay, not in the scene).

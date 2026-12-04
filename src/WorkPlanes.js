@@ -82,7 +82,7 @@ function makeLabel(text, color) {
   const tex = new THREE.CanvasTexture(cv)
   const mat = new THREE.SpriteMaterial({ map: tex, depthTest: false, transparent: true })
   const sprite = new THREE.Sprite(mat)
-  sprite.scale.set(120, 30, 1)
+  sprite.scale.set(60, 15, 1)
   return sprite
 }
 
@@ -131,6 +131,7 @@ function buildPlane(def) {
   const label = makeLabel(def.label, def.color)
   label.position.set(S * 0.65, S * 0.75, 2)
   label.userData.isLabel = true
+  label.visible = false   // shown only while the mouse is on this plane (setPlaneHover)
   group.add(label)
 
   // Apply rotation and position
@@ -190,6 +191,8 @@ export function setPlaneHover(planes, hoveredId, accentColor) {
     const isHov = def.id === hoveredId
     const fill   = group.children.find(c => c.userData.isFill)
     const border = group.children.find(c => c.userData.isBorder)
+    const label  = group.children.find(c => c.userData.isLabel)
+    if (label) label.visible = isHov
     const color = (isHov && accentColor) ? accentColor : def.color
     // An accented hover (Mirror's Pick Plane step) pushes fill opacity much
     // harder than the default same-hue bump (0.14) — that subtlety is easy

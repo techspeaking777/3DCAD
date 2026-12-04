@@ -44,14 +44,19 @@ function sprites() {
 export function boltIconUrl() { return sprites().idle }
 
 // ── where to stand ───────────────────────────────────────────────────────────
-// Returns {x, y, pose, flip} in container px. Extrude / Cutout point at the
-// planes (world origin) in step 1, Finish sketch in step 2, the depth box in 3.
-function placeFor(rib, box, viewport) {
+// Tools Bolt walks through. Step 1 points at the planes (or, for a cut, the
+// model); step 2 at Finish sketch (Revolve: at REV AXIS until an axis line is
+// drawn); step 3 at the size box. Other tools: he waits in his corner.
+const WALKED = ['extrude', 'cutout', 'revolve', 'revolve cut']
+const isCut = op => op === 'cutout' || op === 'revolve cut'
+
+// Returns {x, y, pose, flip} in container px. `info` = {hasAxis, hasSketch}.
+function placeFor(rib, box, viewport, info) {
   const W = box.width, H = box.height
   const home = { x: 14, y: H - SH - 14, pose: 'idle' }
   if (!rib) return home
   const op = rib.op.toLowerCase()
-  if (op !== 'extrude' && op !== 'cutout') return home
+  if (!WALKED.includes(op)) return home
   const below = sel => {
     const el = rib.el?.querySelector(sel); if (!el) return null
     const r = el.getBoundingClientRect()
@@ -61,7 +66,7 @@ function placeFor(rib, box, viewport) {
     rib.el.parentElement?.querySelectorAll('[data-step-ribbon]').forEach(b => { bottom = Math.max(bottom, b.getBoundingClientRect().bottom) })
     return { x: cx - 14.5 * PX, y: bottom - box.top + 10, pose: 'up' }
   }
-  if (rib.step === 1 && op === 'cutout') {
+  if (rib.step === 1 && isCut(op)) {
     // Point at the model: beside it if there is room, else under it.
     const bb = viewport?.visibleBodiesScreenBox?.()
     if (!bb) return home
@@ -74,25 +79,48 @@ function placeFor(rib, box, viewport) {
     if (p && p.x > 0 && p.y > 0 && p.x < W && p.y < H) return { x: p.x - SW - 70, y: p.y - SH / 2, pose: 'side' }
     return home
   }
+  if (rib.step === 2 && op.startsWith('revolve') && !info?.hasAxis) {
+    // Stand at the left edge and point back at the REV AXIS sketch tool.
+    const btn = document.querySelector('[data-help="tool-axis"]')
+    if (btn) {
+      const r = btn.getBoundingClientRect()
+      return { x: 6, y: r.top + r.height / 2 - box.top - SH / 2 + 4, pose: 'side', flip: true }
+    }
+  }
   if (rib.step === 2) return below('[data-help="commit"]') || home
   if (rib.step === 3) return below('[data-help="field"]') || below('[data-help="commit"]') || home
   return home
 }
 
 // Bolt's own short lines for the tools he walks through (the ribbon keeps the
-// full hint). Other tools: he reads the ribbon's hint.
-function boltLine(rib, hasBody) {
+// full hint, which wins when it is a warning). Other tools: he reads the hint.
+function boltLine(rib, hasBody, info) {
   const op = rib.op.toLowerCase()
-  if (op !== 'extrude' && op !== 'cutout') return null
-  const cut = op === 'cutout'
-  if (cut && rib.step === 1 && !hasBody) return 'A cutout needs something to cut — make a shape with EXTRUDE first.'
+  if (!WALKED.includes(op)) return null
+  const cut = isCut(op), rev = op.startsWith('revolve')
+  if (cut && rib.step === 1 && !hasBody) return `A cut needs something to cut — make a shape with EXTRUDE first.`
   if (rib.step === 1) return cut ? 'Click the face of your model where the cut goes in.' : 'Choose a plane, or a face of your model, to draw on.'
+  if (rib.step === 2 && rev) {
+    if (/cross/i.test(rib.hint || '')) return rib.hint
+    if (!info?.hasAxis) return info?.hasSketch
+      ? 'Now the axis it spins round — pick REV AXIS here and draw a line beside your shape.'
+      : 'Draw HALF of your shape (like half a vase), then an axis line with REV AXIS here.'
+    return 'Looks good! Press ✓ Finish sketch up here.'
+  }
   if (rib.step === 2) return cut ? 'Draw the shape of the hole, then press ✓ Finish sketch up here.' : 'Draw a closed shape, then press ✓ Finish sketch up here.'
-  if (rib.step === 3) return op === 'cutout' ? 'How deep is the cut? Type it here, then ✓ Apply.' : 'How thick? Type a depth here (or drag), then ✓ Apply.'
+  if (rib.step === 3 && rev) {
+    if (/cross/i.test(rib.hint || '')) return rib.hint
+    return 'Move the mouse round the axis, or type an angle here (360 = all the way round), then ✓ Apply.'
+  }
+  if (rib.step === 3) return cut ? 'How deep is the cut? Type it here, then ✓ Apply.' : 'How thick? Type a depth here (or drag), then ✓ Apply.'
   return null
 }
 
-function HelperBotInner({ viewportRef, featureCount, onClose }) {
+const CHEERS = { cutout: 'Clean cut!', 'revolve cut': 'Clean cut!', revolve: 'Nice spin!' }
+
+function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
+  const infoRef = useRef(info)
+  infoRef.current = info
   const wrapRef = useRef(null)
   const [rib, setRib] = useState(null)
   const lastOpRef = useRef(null)   // the tool that just finished, for the celebration line
@@ -126,12 +154,13 @@ function HelperBotInner({ viewportRef, featureCount, onClose }) {
     const tick = () => {
       const host = wrapRef.current?.parentElement; if (!host) return
       const box = host.getBoundingClientRect()
-      const p = placeFor(rib, box, viewportRef?.current)
+      const p = placeFor(rib, box, viewportRef?.current, infoRef.current)
       p.x = Math.max(6, Math.min(box.width - SW - 6, p.x))
       p.y = Math.max(6, Math.min(box.height - SH - 6, p.y))
-      p.right = p.pose === 'side' || p.x > box.width - 300   // bubble on the far side from what he points at
+      p.right = (p.pose === 'side' && !p.flip) || p.x > box.width - 300   // bubble on the far side from what he points at
+      p.above = p.right && p.x < 250   // no room on the left: bubble goes above him
       const old = spotRef.current
-      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right) return
+      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && !!old.flip === !!p.flip) return
       if (old && Math.hypot(old.x - p.x, old.y - p.y) > 12) {
         setWalking(true); clearTimeout(tick.t); tick.t = setTimeout(() => setWalking(false), 650)
       }
@@ -152,8 +181,8 @@ function HelperBotInner({ viewportRef, featureCount, onClose }) {
 
   const urls = sprites()
   const pose = yay ? 'yay' : walking ? (frame ? 'walk' : 'idle') : (spot?.pose || 'idle')
-  let text = rib ? (boltLine(rib, !!viewportRef?.current?.visibleBodiesScreenBox?.()) || rib.hint || (rib.stepLabel ? `${rib.stepLabel}.` : null)) : null
-  if (yay) text = lastOpRef.current === 'cutout' ? 'Clean cut!' : 'Nice one!'
+  let text = rib ? (boltLine(rib, !!viewportRef?.current?.visibleBodiesScreenBox?.(), info) || rib.hint || (rib.stepLabel ? `${rib.stepLabel}.` : null)) : null
+  if (yay) text = CHEERS[lastOpRef.current] || 'Nice one!'
   else if (!rib && featureCount === 0) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
   const color = rib?.color || '#FFC107'
 
@@ -161,12 +190,15 @@ function HelperBotInner({ viewportRef, featureCount, onClose }) {
     <div ref={wrapRef} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 120, overflow: 'hidden' }}>
       {spot && (
         <div style={{ position: 'absolute', left: spot.x, top: spot.y, transition: 'left 0.6s linear, top 0.6s linear' }}>
-          <img src={urls[pose]} alt="Bolt the helper" width={SW} height={SH}
-            style={{ imageRendering: 'pixelated', display: 'block',
-              animation: yay ? 'boltJump 0.45s steps(2) infinite' : walking ? 'none' : 'boltBob 1.2s steps(2) infinite' }}/>
+          <div style={{ transform: spot.flip ? 'scaleX(-1)' : 'none' }}>
+            <img src={urls[pose]} alt="Bolt the helper" width={SW} height={SH}
+              style={{ imageRendering: 'pixelated', display: 'block',
+                animation: yay ? 'boltJump 0.45s steps(2) infinite' : walking ? 'none' : 'boltBob 1.2s steps(2) infinite' }}/>
+          </div>
           {text && !walking && (
             <div style={{
-              position: 'absolute', top: -6, [spot.right ? 'right' : 'left']: SW + 10, width: 'max-content', maxWidth: 230,
+              position: 'absolute', width: 'max-content', maxWidth: 230,
+              ...(spot.above ? { bottom: SH + 8, left: 0 } : { top: -6, [spot.right ? 'right' : 'left']: SW + 10 }),
               background: '#fffdf4', color: '#141423', border: `2px solid ${color}`, borderRadius: 6,
               padding: '6px 22px 6px 9px', fontFamily: 'monospace', fontSize: 11.5, lineHeight: 1.4,
               boxShadow: '0 3px 10px rgba(0,0,0,0.35)',

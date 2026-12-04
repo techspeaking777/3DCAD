@@ -16314,6 +16314,7 @@ const App3D = forwardRef(function App3D(props, ref) {
               <div key={t} style={{position:'relative'}}>
                 <button
                   ref={el => { toolBtnRefs.current[t] = el }}
+                  data-help={`tool-${t}`}
                   onClick={()=>pickSketchTool(t)}
                   title={title}
                   style={{...btnBase,background:tool===t?activeColor+'33':'transparent',
@@ -16668,7 +16669,11 @@ const App3D = forwardRef(function App3D(props, ref) {
           outline: sketchMode ? `3px solid ${getPlaneColor(activePlane)}` : 'none',
           outlineOffset: '-3px',
         }}>
-          {helperOn && <HelperBot viewportRef={viewport3dRef} featureCount={features.length} onClose={() => setHelperOn(false)}/>}
+          {helperOn && <HelperBot viewportRef={viewport3dRef} featureCount={features.length} onClose={() => setHelperOn(false)}
+            info={{
+              hasAxis: sketchMode && lines.some(l => l.style === 'axis' && !l.ghostRef),
+              hasSketch: sketchMode && (lines.some(l => l.style !== 'axis' && !l.ghostRef) || circles.some(c => !c.ghostRef) || arcs.some(a => !a.ghostRef) || splines.some(s => !s.ghostRef)),
+            }}/>}
           {/* ViewCube — click a face to jump to that view. Hidden while
               sketching, where the camera is locked to the sketch plane. */}
           {!sketchMode && (

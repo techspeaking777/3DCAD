@@ -44,11 +44,16 @@ function sprites() {
 export function boltIconUrl() { return sprites().idle }
 
 // ── where to stand ───────────────────────────────────────────────────────────
-// Tools Bolt walks through. Step 1 points at the planes (or, for a cut, the
-// model); step 2 at Finish sketch (Revolve: at REV AXIS until an axis line is
-// drawn); step 3 at the size box. Other tools: he waits in his corner.
+// Extrude / Cutout / Revolve have hand-written steps. Every other tool is read
+// from its ribbon: a "click the plane" step → the planes, a "click a body /
+// face / edge" step → the model, otherwise the size box or the ✓ button.
 const WALKED = ['extrude', 'cutout', 'revolve', 'revolve cut']
 const isCut = op => op === 'cutout' || op === 'revolve cut'
+const AXIS_TOOLS = ['revolve', 'revolve cut', 'spring', 'spring cut']   // need a REV AXIS line
+const NEEDS_BODY = ['cutout', 'revolve cut', 'loft cutout', 'sweep cut', 'spring cut', 'fillet', 'chamfer', 'shell',
+  'mirror', 'join', 'subtract', 'move/copy', 'pattern', 'smooth', 'measure', 'stl', 'step', 'dxf']
+const PLANE_PICK = h => /^click\b/i.test(h) && /\bplane\b/i.test(h)
+const MODEL_PICK = h => /^click\b/i.test(h) && /\b(bod(y|ies)|faces?|edges?|holes?|arrow|ring|vertex|point)\b/i.test(h)
 
 // Returns {x, y, pose, flip} in container px. `info` = {hasAxis, hasSketch}.
 function placeFor(rib, box, viewport, info) {
@@ -56,7 +61,7 @@ function placeFor(rib, box, viewport, info) {
   const home = { x: 14, y: H - SH - 14, pose: 'idle' }
   if (!rib) return home
   const op = rib.op.toLowerCase()
-  if (!WALKED.includes(op)) return home
+  const hint = rib.hint || ''
   const below = sel => {
     const el = rib.el?.querySelector(sel); if (!el) return null
     const r = el.getBoundingClientRect()
@@ -66,20 +71,21 @@ function placeFor(rib, box, viewport, info) {
     rib.el.parentElement?.querySelectorAll('[data-step-ribbon]').forEach(b => { bottom = Math.max(bottom, b.getBoundingClientRect().bottom) })
     return { x: cx - 14.5 * PX, y: bottom - box.top + 10, pose: 'up' }
   }
-  if (rib.step === 1 && isCut(op)) {
-    // Point at the model: beside it if there is room, else under it.
+  // Point at the model: beside it if there is room, else under it.
+  const atModel = () => {
     const bb = viewport?.visibleBodiesScreenBox?.()
-    if (!bb) return home
+    if (!bb) return null
     const midY = (bb.top + bb.bottom) / 2
     if (bb.left - SW - 8 > 6) return { x: bb.left - SW - 8, y: midY - SH / 2, pose: 'side' }
     return { x: (bb.left + bb.right) / 2 - 14.5 * PX, y: bb.bottom + 6, pose: 'up' }
   }
-  if (rib.step === 1) {
+  const atPlanes = () => {
     const p = viewport?.worldToScreen?.(0, 0, 0)
     if (p && p.x > 0 && p.y > 0 && p.x < W && p.y < H) return { x: p.x - SW - 70, y: p.y - SH / 2, pose: 'side' }
-    return home
+    return null
   }
-  if (rib.step === 2 && op.startsWith('revolve') && !info?.hasAxis) {
+  if (NEEDS_BODY.includes(op) && rib.step === 1 && !viewport?.visibleBodiesScreenBox?.()) return home
+  if (AXIS_TOOLS.includes(op) && rib.step === 2 && !info?.hasAxis) {
     // Stand at the left edge and point back at the REV AXIS sketch tool.
     const btn = document.querySelector('[data-help="tool-axis"]')
     if (btn) {
@@ -87,36 +93,53 @@ function placeFor(rib, box, viewport, info) {
       return { x: 6, y: r.top + r.height / 2 - box.top - SH / 2 + 4, pose: 'side', flip: true }
     }
   }
-  if (rib.step === 2) return below('[data-help="commit"]') || home
-  if (rib.step === 3) return below('[data-help="field"]') || below('[data-help="commit"]') || home
-  return home
+  if (WALKED.includes(op)) {
+    if (rib.step === 1) return (isCut(op) ? atModel() : atPlanes()) || home
+    if (rib.step === 2) return below('[data-help="commit"]') || home
+    return below('[data-help="field"]') || below('[data-help="commit"]') || home
+  }
+  if (PLANE_PICK(hint) || (/plane/i.test(rib.stepLabel || '') && !hint)) return atPlanes() || home
+  if (MODEL_PICK(hint)) return atModel() || home
+  return below('[data-help="field"]') || below('[data-help="commit"]') || home
 }
 
-// Bolt's own short lines for the tools he walks through (the ribbon keeps the
-// full hint, which wins when it is a warning). Other tools: he reads the hint.
+// Bolt's own short lines (the ribbon keeps the full hint, which wins when it
+// is a warning). Anything not listed here: he reads the ribbon's hint.
 function boltLine(rib, hasBody, info) {
   const op = rib.op.toLowerCase()
-  if (!WALKED.includes(op)) return null
-  const cut = isCut(op), rev = op.startsWith('revolve')
-  if (cut && rib.step === 1 && !hasBody) return `A cut needs something to cut — make a shape with EXTRUDE first.`
-  if (rib.step === 1) return cut ? 'Click the face of your model where the cut goes in.' : 'Choose a plane, or a face of your model, to draw on.'
-  if (rib.step === 2 && rev) {
-    if (/cross/i.test(rib.hint || '')) return rib.hint
-    if (!info?.hasAxis) return info?.hasSketch
-      ? 'Now the axis it spins round — pick REV AXIS here and draw a line beside your shape.'
-      : 'Draw HALF of your shape (like half a vase), then an axis line with REV AXIS here.'
+  if (NEEDS_BODY.includes(op) && rib.step === 1 && !hasBody) {
+    return isCut(op) || / cut/.test(op) ? 'A cut needs something to cut — make a shape with EXTRUDE first.'
+      : `${rib.op.toUpperCase()} works on a body — make a shape with EXTRUDE first.`
+  }
+  if (/\bcross(es|ing)\b/i.test(rib.hint || '')) return rib.hint
+  const spring = op.startsWith('spring')
+  if (AXIS_TOOLS.includes(op) && rib.step === 2) {
+    if (!info?.hasAxis) {
+      if (spring) return info?.hasSketch
+        ? 'Now the axis the coil winds round — pick REV AXIS here and draw a line beside your wire.'
+        : 'Draw the wire\'s shape (a small circle is usual), then an axis line with REV AXIS here.'
+      return info?.hasSketch
+        ? 'Now the axis it spins round — pick REV AXIS here and draw a line beside your shape.'
+        : 'Draw HALF of your shape (like half a vase), then an axis line with REV AXIS here.'
+    }
     return 'Looks good! Press ✓ Finish sketch up here.'
   }
+  if (!WALKED.includes(op)) return null
+  const cut = isCut(op), rev = op.startsWith('revolve')
+  if (rib.step === 1) return cut ? 'Click the face of your model where the cut goes in.' : 'Choose a plane, or a face of your model, to draw on.'
   if (rib.step === 2) return cut ? 'Draw the shape of the hole, then press ✓ Finish sketch up here.' : 'Draw a closed shape, then press ✓ Finish sketch up here.'
-  if (rib.step === 3 && rev) {
-    if (/cross/i.test(rib.hint || '')) return rib.hint
-    return 'Move the mouse round the axis, or type an angle here (360 = all the way round), then ✓ Apply.'
-  }
+  if (rib.step === 3 && rev) return 'Move the mouse round the axis, or type an angle here (360 = all the way round), then ✓ Apply.'
   if (rib.step === 3) return cut ? 'How deep is the cut? Type it here, then ✓ Apply.' : 'How thick? Type a depth here (or drag), then ✓ Apply.'
   return null
 }
 
-const CHEERS = { cutout: 'Clean cut!', 'revolve cut': 'Clean cut!', revolve: 'Nice spin!' }
+const CUT_CHEER = 'Clean cut!'
+const CHEERS = {
+  cutout: CUT_CHEER, 'revolve cut': CUT_CHEER, 'loft cutout': CUT_CHEER, 'sweep cut': CUT_CHEER, 'spring cut': CUT_CHEER, subtract: CUT_CHEER,
+  revolve: 'Nice spin!', loft: 'Smooth blend!', sweep: 'Swoosh!', spring: 'Boing!', fillet: 'Nice and round!', chamfer: 'Neat bevel!',
+  shell: 'Hollowed out!', mirror: 'Mirror magic!', join: 'Stuck together!', pattern: 'Copies everywhere!', smooth: 'Silky smooth!',
+  'move/copy': 'There it goes!',
+}
 
 function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
   const infoRef = useRef(info)

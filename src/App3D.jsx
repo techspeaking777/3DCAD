@@ -53,6 +53,7 @@ import {
   IconExtrude3D, IconCutout3D, IconFillet3D, IconMirror3D, IconLoft3D, IconJoin3D, IconSubtract3D, IconMeasure3D, IconMoveCopy3D, IconSweep3D, IconRevolve3D, IconSpring3D, IconShell3D, IconPattern3D, IconSoften3D, IconXray3D,
 } from './draw/ToolIcons.jsx'
 import { glowStroke, glowFill } from './draw/vectorTheme.js'
+import HelperBot, { boltIconUrl } from './ui/HelperBot.jsx'
 import { resamplePolyline, projectedProfilePlane, dedupePoints3d, smoothPoints3d } from './tools/sweepProject.js'
 
 // Vector-arcade icons for the six 3D solid-op sidebar tools (see
@@ -2172,6 +2173,9 @@ const App3D = forwardRef(function App3D(props, ref) {
   // X-ray view: faces fade out and every edge shows through the solids. View
   // only — never saved, never touches the model. Toolbar button or the X key.
   const [xray,setXray]=useState(false)
+  // Bolt the helper robot (ui/HelperBot.jsx) — on by default, remembered per computer.
+  const [helperOn, setHelperOnState] = useState(() => { try { return localStorage.getItem('retrocad.helper') !== 'off' } catch { return true } })
+  const setHelperOn = on => { setHelperOnState(on); try { localStorage.setItem('retrocad.helper', on ? 'on' : 'off') } catch { /* private mode */ } }
   // Model health readout (Ctrl+Shift+H) — a developer view of how each body is
   // built; see the worker's shapeHealthOf. Never saved.
   const [healthOpen,setHealthOpen]=useState(false)
@@ -16629,6 +16633,17 @@ const App3D = forwardRef(function App3D(props, ref) {
               <span style={{fontSize:9,fontFamily:'monospace',color: xray ? '#7DF9FF' : '#6688aa',
                 letterSpacing:'0.06em'}}>X-RAY</span>
             </button>
+            <button title={helperOn ? 'Hide Bolt the helper' : 'Show Bolt the helper — he walks you through each tool'}
+              onClick={()=>setHelperOn(!helperOn)}
+              style={{...btnBase,background: helperOn ? '#FFC10722' : 'transparent',
+                outline: helperOn ? '2px solid #FFC107' : '1px solid #2a2a4a',
+                outlineOffset:'-2px',flexDirection:'column',gap:2,
+                width:'auto',padding:'0 8px',height:52}}>
+              <img src={boltIconUrl()} alt="" width={21} height={27}
+                style={{imageRendering:'pixelated',opacity: helperOn ? 1 : 0.5}}/>
+              <span style={{fontSize:9,fontFamily:'monospace',color: helperOn ? '#FFC107' : '#6688aa',
+                letterSpacing:'0.06em'}}>HELPER</span>
+            </button>
             {/* FINISH SKETCH — a plain sketch only; inside a feature tool, Cancel and
                 Finish sketch are in the step ribbon (sketchFinishActions). */}
             {sketchMode && !(extrudeTool || loftState || sweepState || springState) && (
@@ -16653,6 +16668,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           outline: sketchMode ? `3px solid ${getPlaneColor(activePlane)}` : 'none',
           outlineOffset: '-3px',
         }}>
+          {helperOn && <HelperBot viewportRef={viewport3dRef} featureCount={features.length} onClose={() => setHelperOn(false)}/>}
           {/* ViewCube — click a face to jump to that view. Hidden while
               sketching, where the camera is locked to the sketch plane. */}
           {!sketchMode && (

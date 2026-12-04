@@ -2016,6 +2016,23 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       }
     },
 
+    /** Screen box {left, top, right, bottom} (canvas px) around every visible body, or null (Bolt helper). */
+    visibleBodiesScreenBox() {
+      const s = stateRef.current; if (!s?.solidsGroup) return null
+      const box = new THREE.Box3()
+      for (const g of s.solidsGroup.children) if (g.visible) box.expandByObject(g)
+      if (box.isEmpty()) return null
+      const el = mountRef.current; if (!el) return null
+      const rect = el.getBoundingClientRect()
+      let l = Infinity, t = Infinity, r = -Infinity, b = -Infinity
+      for (let i = 0; i < 8; i++) {
+        const v = new THREE.Vector3(i & 1 ? box.max.x : box.min.x, i & 2 ? box.max.y : box.min.y, i & 4 ? box.max.z : box.min.z).project(s.camera)
+        const x = (v.x + 1) / 2 * rect.width, y = (-v.y + 1) / 2 * rect.height
+        l = Math.min(l, x); r = Math.max(r, x); t = Math.min(t, y); b = Math.max(b, y)
+      }
+      return { left: l, top: t, right: r, bottom: b }
+    },
+
     /**
      * Rectangular Pattern live preview: one wireframe box (the body's bounds,
      * `boundsMm` from getSolidBoundsMm) at each of `offsetsMm` ([dx,dy,dz]

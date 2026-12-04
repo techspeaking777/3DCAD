@@ -2,6 +2,7 @@
 // 3D tab (App3D: the feature ribbon + the compact sketch-tool row under it)
 // and the Drawing tab (App: its tool row). Moved out of App3D.jsx 2026-11-20.
 import { Fragment, useState, useRef, useEffect } from 'react'
+import { publishRibbon, clearRibbon } from './helperBus.js'
 
 // Longer descriptions shown when hovering a step in the ribbon (SmartStepBar),
 // looked up by the step's label (lower-case). A step can carry its own `tip`
@@ -62,6 +63,15 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
     ro.observe(el)
     return () => { ro.disconnect(); host.style.removeProperty(cssVar); window.dispatchEvent(new Event('step-ribbon-resize')) }
   }, [op, compact])
+  // The main ribbon tells the Bolt helper what is going on (helperBus).
+  const curLabel = steps.find(s => s.id === currentStep)?.label ?? null
+  const hintText = typeof hint === 'string' ? hint : null
+  useEffect(() => {
+    const el = barRef.current
+    if (compact || !op || !el) return
+    publishRibbon({ op: String(op), step: currentStep, stepLabel: curLabel, hint: hintText, color, el })
+    return () => clearRibbon(el)
+  }, [compact, op, currentStep, curLabel, hintText, color])
   if (!op) return null
   const actions = [...(action ? (Array.isArray(action) ? action : [action]) : []), ...(extraActions || [])]
   const chev = 'polygon(0 0, calc(100% - 9px) 0, 100% 50%, calc(100% - 9px) 100%, 0 100%, 7px 50%)'
@@ -128,7 +138,7 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
               {/* The current step's options sit right after it */}
               {state === 'current' && actions.map((a, k) => {
                 if (a.divider) return k === 0 ? null : <div key={'a' + k} style={{ width: 1, height: 20, background: '#2a2a4a', flexShrink: 0 }}/>
-                if (a.node) return <div key={'a' + k} style={{ flexShrink: 0, display: 'flex', alignItems: 'center' }}>{a.node}</div>
+                if (a.node) return <div key={'a' + k} data-help="field" style={{ flexShrink: 0, display: 'flex', alignItems: 'center' }}>{a.node}</div>
                 const commit = /^✓/.test(String(a.label))
                 const on = a.active === true
                 const base = {
@@ -142,7 +152,7 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
                   : on ? { background: color + '33', color, border: `1px solid ${color}` }
                   : { background: 'transparent', color: color, border: `1px solid ${color}88` }
                 return (
-                  <div key={'a' + k} style={{ position: 'relative', flexShrink: 0 }}>
+                  <div key={'a' + k} data-help={(commit || a.success) && a.enabled ? 'commit' : undefined} style={{ position: 'relative', flexShrink: 0 }}>
                     <button onClick={a.onClick} disabled={!a.enabled} title={a.title} style={{ ...base, ...look }}>{a.label}</button>
                     {a.popover}
                   </div>

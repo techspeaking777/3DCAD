@@ -15828,259 +15828,6 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
   }
 
-  const drawing=startPoint||circleCenter||deferredTangent
-
-  // ── Status bar prompt builder ─────────────────────────────────────────────
-  // Returns { step, total, color, action, hints:[{k,l}] }
-  // k = key label (shown as badge), l = description (shown as plain text after)
-  const getStatusPrompt = () => {
-    const C = {
-      select:'#64B5F6', line:'#64B5F6', circle:'#2196F3', spline:'#FFB74D',
-      mirror:'#CE93D8', center:'#9CCC65', movecopy:'#FFB74D', rotatecopy:'#80DEEA',
-      resize:'#F48FB1', fillet:'#80CBC4', offset:'#A5D6A7',
-      dim:'#F48FB1',    trim:'#FFAB91',   extend:'#80DEEA',
-      delete:'#EF9A9A', join:'#26C6DA',   text:'#FFB74D',  trace:'#B0BEC5',
-    }
-    const c = C[tool] || '#aaa'
-    const K = (k,l='') => ({k,l})
-
-    // All the 2D-tool branches below only make sense while actually
-    // sketching — `tool` (the 2D drawing-tool selection) doesn't get reset
-    // when leaving sketch mode, so without this guard a stale tool==='line'
-    // (etc.) would keep showing sketch prompts like "Click first point ·
-    // tangent/perpendicular" in the plain 3D viewer.
-    if (sketchMode) {
-    if (tool==='select') {
-      if (selectDimField) return { step:3, total:3, color:c,
-        action:`✏ ${selectDimField}: ${selectDimInput||'_'}`,
-        hints:[K('Tab','next field'), K('Enter','apply'), K('Esc')] }
-      if (selection.length>0) return { step:2, total:3, color:c,
-        action:`${selection.length} selected`,
-        hints:[K('Tab','edit dims'), K('D','construction'), K('O','center origin'), K('Del','delete')] }
-      return { step:1, total:3, color:c,
-        action:'Click to select',
-        hints:[K('Shift+click','add'), K('drag','window')] }
-    }
-
-    if (tool==='line') {
-      if (drawing) {
-        if (deferredTangent) return { step:null, total:null, color:'#F48FB1',
-          action:'TAN — click end point',
-          hints:[K('T','toggle off'), K('Esc')] }
-        return { step:null, total:null, color:c,
-          action:`${dimLocked?'🔒 ':''}${dimInput||'—'} mm  ·  ${angleLocked?'🔒 ':''}${angleInput||'—'}°`,
-          hints:[K('Tab','toggle field'), K('Enter','lock'), K('right-click','finish'), K('hold Shift','lock guide'), K('T','tangent'), K('Esc')] }
-      }
-      return { step:null, total:null, color:c,
-        action:'Click first point',
-        hints:[K('T','tangent'), K('P','perpendicular')] }
-    }
-
-    if (tool==='circle') {
-      if (circleTanA&&circleTanB) return { step:null, total:null, color:'#4CAF50',
-        action:`${dimInput?'R ':'R ~'}${dimInput||(mousePos?pxToMm(tanCircleGuessRadius(mousePos)).toFixed(1):'—')} mm`,
-        hints:[K('type + Enter','exact radius'), K('Esc')] }
-      if (circleTanA) return { step:null, total:null, color:'#4CAF50',
-        action:'TAN — click 2nd circle',
-        hints:[K('Esc')] }
-      if (circleCenter) return { step:2, total:2, color:c,
-        action:`${dimLocked?'🔒 R ':'R '}${dimInput||'—'} mm`,
-        hints:[K('type + Enter','exact radius'), K('T','tangent'), K('Esc')] }
-      return { step:1, total:2, color:c,
-        action:'Click centre point',
-        hints:[K('T','tangent to 2 circles')] }
-    }
-
-    if (tool==='spline') {
-      if (splinePoints.length===0) return { step:1, total:3, color:c,
-        action:'Click first point',
-        hints:[K('Esc','cancel')] }
-      return { step:2, total:3, color:c,
-        action:`${splinePoints.length} pts placed`,
-        hints:[K('C',splineClosed?'closed':'open'), K('dbl-click / right-click','finish'), K('Esc')] }
-    }
-
-    if (tool==='offset') {
-      if (!offsetEntity) return { step:1, total:3, color:c,
-        action: offsetHover ? `Click to select ${offsetHover.kind}` : 'Hover entity to select',
-        hints:[] }
-      const d = offsetDistInput ? parseFloat(offsetDistInput)||0
-        : (mousePos ? pxToMm(distToEntity(mousePos,
-            offsetEntity.kind==='line'?lines[offsetEntity.idx]:
-            offsetEntity.kind==='circle'?circles[offsetEntity.idx]:
-            offsetEntity.kind==='arc'?arcs[offsetEntity.idx]:splines[offsetEntity.idx],
-            offsetEntity.kind)) : 0)
-      return { step:'2+3', total:3, color:c,
-        action:`Move to side · ${d.toFixed(1)} mm`,
-        hints: [K('type','set dist'), K('click','place'), K('Esc')] }
-    }
-
-    if (tool==='dim') {
-      if (dimToolStep===0) return { step:1, total:3, color:c,
-        action:'Hover arc/circle or click pt 1',
-        hints:[] }
-      if (dimToolStep===1) return { step:2, total:3, color:c,
-        action:'Click second point',
-        hints:[K('Esc')] }
-      return { step:3, total:3, color:c,
-        action:'Click to place dim line',
-        hints:[K('Esc')] }
-    }
-
-    if (tool==='mirror') {
-      if (!mirrorAccepted) {
-        if (mirrorSel.length===0) return { step:1, total:4, color:c,
-          action:'Click or drag to select',
-          hints:[K('Tab','accept')] }
-        return { step:2, total:4, color:c,
-          action:`${mirrorSel.length} selected`,
-          hints:[K('Tab','accept'), K('Esc')] }
-      }
-      if (!mirrorP1) return { step:3, total:4, color:c,
-        action:'Click mirror line pt 1',
-        hints:[K('Esc')] }
-      return { step:4, total:4, color:c,
-        action:'Click mirror line pt 2',
-        hints:[K('Esc')] }
-    }
-
-    if (tool==='center') {
-      if (centerSel.length===0) return { step:1, total:2, color:c,
-        action:'Click or drag to select',
-        hints:[K('Esc')] }
-      return { step:2, total:2, color:c,
-        action:`${centerSel.length} selected`,
-        hints:[K('Tab / right-click','center on origin'), K('click','toggle'), K('drag','add'), K('Esc')] }
-    }
-
-    if (tool==='movecopy') {
-      const count = Math.max(1, parseInt(moveCopyCountInput)||1)
-      const modeLabel = moveCopyMode==='move' ? 'MOVE' : `COPY ×${count}`
-      if (!moveCopyAccepted) {
-        if (moveCopySel.length===0) return { step:1, total:5, color:c,
-          action:'Click or drag to select',
-          hints:[K('M','move'), K('C','copy'), K('Tab','accept')] }
-        return { step:2, total:5, color:c,
-          action:`${moveCopySel.length} selected  [${modeLabel}]`,
-          hints:[K('C','switch to copy'), K('Tab','accept'), K('Esc')] }
-      }
-      if (!startPoint) return { step: moveCopyMode==='copy' ? '3+4' : '4', total:5, color:c,
-        action:`Click base point  [${modeLabel}]`,
-        hints: moveCopyMode==='copy'
-          ? [K('C #','change count'), K('Esc')]
-          : [K('C','switch to copy'), K('Esc')] }
-      return { step:5, total:5, color:c,
-        action:`${dimLocked?'🔒':''}${dimInput||'—'} mm  ·  ${angleLocked?'🔒':''}${angleInput||'—'}°`,
-        hints:[K('Tab','next field'), K('Esc')] }
-    }
-
-    if (tool==='rotatecopy') {
-      const count = Math.max(1, parseInt(rotateCopyCountInput)||1)
-      const modeLabel = rotateCopyMode==='rotate' ? 'ROTATE' : `COPY ×${count}`
-      if (!rotateCopyAccepted) {
-        if (rotateCopySel.length===0) return { step:1, total:5, color:c,
-          action:'Click or drag to select',
-          hints:[K('R','rotate'), K('C','copy'), K('Tab','accept')] }
-        return { step:2, total:5, color:c,
-          action:`${rotateCopySel.length} selected  [${modeLabel}]`,
-          hints:[K('C','switch to copy'), K('Tab','accept'), K('Esc')] }
-      }
-      if (!startPoint) return { step: rotateCopyMode==='copy' ? '3+4' : '4', total:5, color:c,
-        action:`Click centre point  [${modeLabel}]`,
-        hints: rotateCopyMode==='copy'
-          ? [K('C #','change count'), K('Esc')]
-          : [K('C','switch to copy'), K('Esc')] }
-      return { step:5, total:5, color:c,
-        action:`${angleLocked?'🔒 ':''}${angleInput||'—'}°`,
-        hints:[K('Tab','lock angle'), K('Esc')] }
-    }
-
-    if (tool==='resize') {
-      if (!resizeAccepted) {
-        if (resizeSel.length===0) return { step:1, total:3, color:c,
-          action:'Click or drag to select',
-          hints:[K('Tab','accept')] }
-        return { step:2, total:3, color:c,
-          action:`${resizeSel.length} selected`,
-          hints:[K('Tab','accept'), K('Esc')] }
-      }
-      const s = parseFloat(resizeScaleInput)
-      return { step:3, total:3, color:c,
-        action:'⇲ Scale: '+(resizeScaleInput||'—')+(s>0?'  ('+(s<1?'shrink':'grow')+')':''),
-        hints:[K('type','scale factor'), K('click','anchor point'), K('Esc')] }
-    }
-
-    if (tool==='corner') return filletAccepted
-      ? { step:2, total:2, color:'#EF9A9A',
-          action: filletPreview?.parallel ? 'These lines never meet — click another line' : 'Corner needs two straight lines — click a line',
-          hints:[K('Esc')] }
-      : { step:filletSel.length+1, total:2, color:c,
-          action: filletSel.length ? 'Click the second line' : 'Click a line on the side you want to keep',
-          hints: filletSel.length ? [K('Esc')] : [] }
-    if ((tool==='fillet'||tool==='corner')) {
-      if (!filletAccepted) {
-        if (filletSel.length===0) return { step:1, total:3, color:c,
-          action:'Click a line or arc — or double-click a shape for every corner',
-          hints:[] }
-        if (filletSel.length===1) return { step:2, total:3, color:c,
-          action:'Click the other line or arc',
-          hints:[K('Esc')] }
-        return { step:2, total:3, color:c,
-          action:'2 picked',
-          hints:[K('Tab','accept'), K('Esc')] }
-      }
-      if (filletPreview?.tooLarge) return { step:3, total:3, color:'#EF9A9A',
-        action:`R ${filletRadiusInput} mm — too large`,
-        hints:[K('type','smaller radius')] }
-      return { step:3, total:3, color:c,
-        action: filletRadiusInput ? `R ${filletRadiusInput} mm` : 'Type fillet radius',
-        hints:[K('Enter','apply')] }
-    }
-
-    if (tool==='trim') return { step:null, total:null, color:c,
-      action: trimPreview?.kind==='spline'&&!trimPreview.highlightPts
-        ? 'No intersections' : 'Hover segment to preview',
-      hints:[K('click','trim'), K('Esc','exit')] }
-
-    if (tool==='extend') return { step:null, total:null, color:c,
-      action: extendPreview ? 'Click to extend' : 'Hover near the end of a line or arc',
-      hints:[K('click','extend'), K('Esc','exit')] }
-
-    if (tool==='delete') return { step:null, total:null, color:c,
-      action:'Hover entity to preview',
-      hints:[K('click','delete'), K('Esc','exit')] }
-
-    if (tool==='join') return { step:null, total:null, color:c,
-      action: joinFirstPt ? 'Click target point to connect' : 'Click an endpoint to move',
-      hints:[K('Esc','cancel')] }
-
-    if (tool==='text') return { step:null, total:null, color:c,
-      action:'Click for text start point',
-      hints:[] }
-
-    if (tool==='trace') return { step:null, total:null, color:c,
-      action:'Click for image insert point',
-      hints:[] }
-
-    return { step:null, total:null, color: getPlaneColor(activePlane),
-      action:`Sketching on ${getPlaneLabel(activePlane)}  ${getPlaneAxes(activePlane).h}  ${getPlaneAxes(activePlane).v}`,
-      hints:[K('Esc','finish sketch')] }
-    }
-
-    if (extrudeTool && !extrudeState) return { step:1, total:2,
-      color: (extrudeTool==='cutout'||extrudeTool==='revolvecut')?'#e05a4e':'#3a7bd5',
-      action: cachedProfiles.length > 0
-        ? `Click anywhere to ${extrudeTool} — ${cachedProfiles.length} profile${cachedProfiles.length!==1?'s':''} found`
-        : `No closed profiles found — draw a closed shape first`,
-      hints:[K('Esc','cancel')] }
-
-    if (extrudeTool && extrudeState) return { step:2, total:2,
-      color: (extrudeTool==='cutout'||extrudeTool==='revolvecut')?'#e05a4e':'#3a7bd5',
-      action:`Depth:`,
-      hints:[K('Enter','apply'), K('Esc','cancel')] }
-
-    return { step:null, total:null, color:'#666', action:'', hints:[] }
-  }
 
     const toolConfig=[
     ['select',     IconSelect,     'Select / Info',  '#64B5F6'],
@@ -16615,6 +16362,33 @@ const App3D = forwardRef(function App3D(props, ref) {
                 </svg>
                 <span style={{fontSize:9,fontFamily:'monospace',color:'#4CAF50',
                   letterSpacing:'0.06em'}}>EXPORT STL</span>
+              </button>
+              <button onClick={activateExportSTEPTool}
+                title="Export STEP — click bodies in the 3D view to choose which ones to export (none selected = export all)"
+                style={{...btnBase,background: tool==='exportstep' ? '#4FC3F733' : 'transparent',
+                  outline: tool==='exportstep' ? '2px solid #4FC3F7' : '1px solid #2a2a4a',
+                  outlineOffset:'-2px',
+                  flexDirection:'column',gap:2,width:'auto',padding:'0 8px',height:52}}>
+                <svg width="28" height="28" viewBox="0 0 22 22" fill="none">
+                  <path d="M11 2l8 4.5v9L11 20l-8-4.5v-9L11 2z" stroke="#4FC3F7" strokeWidth="1.5" strokeLinejoin="round"/>
+                  <path d="M3 6.5L11 11l8-4.5M11 11v9" stroke="#4FC3F7" strokeWidth="1.2"/>
+                </svg>
+                <span style={{fontSize:9,fontFamily:'monospace',color:'#4FC3F7',
+                  letterSpacing:'0.06em'}}>EXPORT STEP</span>
+              </button>
+              <button onClick={activateColorTool}
+                title="Body Color — click bodies in the 3D view, then pick a color to apply"
+                style={{...btnBase,background: tool==='color' ? '#FF704333' : 'transparent',
+                  outline: tool==='color' ? '2px solid #FF7043' : '1px solid #2a2a4a',
+                  outlineOffset:'-2px',
+                  flexDirection:'column',gap:2,width:'auto',padding:'0 8px',height:52}}>
+                <svg width="28" height="28" viewBox="0 0 22 22" fill="none">
+                  <path d="M11 2C8 6.5 6 9.5 6 12.5C6 15.5 8.2 17.5 11 17.5C13.8 17.5 16 15.5 16 12.5C16 9.5 14 6.5 11 2Z"
+                    fill="#FF7043" stroke="#FF7043" strokeWidth="1"/>
+                  <circle cx="9" cy="11.5" r="1.1" fill="#fff" fillOpacity="0.6"/>
+                </svg>
+                <span style={{fontSize:9,fontFamily:'monospace',color:'#FF7043',
+                  letterSpacing:'0.06em'}}>COLOR</span>
               </button>
             </>
           )}
@@ -17480,29 +17254,6 @@ const App3D = forwardRef(function App3D(props, ref) {
               while sketching, model/project tools otherwise. */}
           {!sketchMode && (
             <>
-              <button onClick={activateExportSTEPTool}
-                title="Export STEP — click bodies in the 3D view to choose which ones to export (none selected = export all)"
-                style={{...btnBase, flexDirection:'column', gap:2, background: tool==='exportstep' ? '#4FC3F733' : 'transparent',
-                  border: tool==='exportstep' ? '1px solid #4FC3F7' : 'none'}}>
-                <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-                  <path d="M11 2l8 4.5v9L11 20l-8-4.5v-9L11 2z" stroke="#aaa" strokeWidth="1.5" strokeLinejoin="round"/>
-                  <path d="M3 6.5L11 11l8-4.5M11 11v9" stroke="#aaa" strokeWidth="1.2"/>
-                  <text x="2.5" y="19.5" fontSize="5" fill="#4FC3F7" fontFamily="monospace" fontWeight="bold">STEP</text>
-                </svg>
-                <span style={{fontSize:8,fontFamily:'monospace',letterSpacing:'0.05em',color:'#888'}}>STEP</span>
-              </button>
-              <button onClick={activateColorTool}
-                title="Body Color — click bodies in the 3D view, then pick a color to apply"
-                style={{...btnBase, flexDirection:'column', gap:2, background: tool==='color' ? '#FF704333' : 'transparent',
-                  border: tool==='color' ? '1px solid #FF7043' : 'none'}}>
-                <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
-                  <path d="M11 2C8 6.5 6 9.5 6 12.5C6 15.5 8.2 17.5 11 17.5C13.8 17.5 16 15.5 16 12.5C16 9.5 14 6.5 11 2Z"
-                    fill="#FF7043" stroke="#FF7043" strokeWidth="1"/>
-                  <circle cx="9" cy="11.5" r="1.1" fill="#fff" fillOpacity="0.6"/>
-                </svg>
-                <span style={{fontSize:8,fontFamily:'monospace',letterSpacing:'0.05em',color:'#888'}}>COLOR</span>
-              </button>
-              <div style={{width:1,height:28,background:'#2a2a4a',margin:'0 4px'}}/>
               <button onClick={handleNewProject} title="New Project" style={{...btnBase,flexDirection:'column',gap:2,background:'transparent',border:'none'}}>
                 <IconNew/>
                 <span style={{fontSize:8,fontFamily:'monospace',letterSpacing:'0.05em',color:'#888'}}>NEW</span>
@@ -17613,67 +17364,7 @@ const App3D = forwardRef(function App3D(props, ref) {
             </>
           )}
           <div style={{width:1,height:28,background:'#2a2a4a',margin:'0 4px'}}/>
-          {(()=>{
-            const p = getStatusPrompt()
-            if (!p) return <div style={{flex:1}}/>
-            return (
-              <div style={{flex:1,display:'flex',alignItems:'center',gap:8,overflow:'hidden',minWidth:0}}>
-                {/* Step badge — hidden for extrude/cutout (SmartStep bar handles it) */}
-                {p.step!==null && p.total!==null && !extrudeTool && (
-                  <div style={{
-                    flexShrink:0,
-                    background: p.color+'22',
-                    border:`1px solid ${p.color}66`,
-                    borderRadius:4,
-                    padding:'2px 7px',
-                    fontFamily:'monospace',
-                    fontSize:10,
-                    fontWeight:'bold',
-                    color: p.color,
-                    letterSpacing:'0.05em',
-                    whiteSpace:'nowrap',
-                  }}>
-                    {typeof p.step==='string'?p.step:`${p.step}/${p.total}`}
-                  </div>
-                )}
-                {/* Action text */}
-                <span style={{
-                  flexShrink:0,
-                  fontFamily:'monospace',
-                  fontSize:13,
-                  fontWeight:'bold',
-                  color: p.color,
-                  whiteSpace:'nowrap',
-                }}>
-                  {p.action}
-                </span>
-                {/* (Extrude / Cutout / Revolve size boxes are in the step ribbon.) */}
-                {/* Key badges */}
-                {p.hints && p.hints.length>0 && <>
-                  <span style={{color:'#2a2a4a',fontSize:11,flexShrink:0}}>·</span>
-                  <div style={{display:'flex',alignItems:'center',gap:5,flexWrap:'nowrap',overflow:'hidden'}}>
-                    {p.hints.map(({k,l},i)=>(
-                      <span key={i} style={{display:'flex',alignItems:'center',gap:4,flexShrink:0}}>
-                        <span style={{
-                          display:'inline-flex',alignItems:'center',justifyContent:'center',
-                          fontFamily:'monospace',fontSize:11,fontWeight:500,
-                          padding:'2px 7px',
-                          borderRadius:4,
-                          background:'#333',
-                          border:'1px solid #888',
-                          color:'#fff',
-                          whiteSpace:'nowrap',
-                        }}>{k}</span>
-                        {l && <span style={{
-                          fontFamily:'monospace',fontSize:10,color:'#999',whiteSpace:'nowrap',
-                        }}>{l}</span>}
-                      </span>
-                    ))}
-                  </div>
-                </>}
-              </div>
-            )
-          })()}
+          <div style={{flex:1}}/>
           {/* viewTransform.scale is the 2D sketch pan/zoom — meaningless
               while orbiting the 3D camera, which uses a separate orthographic
               frustum with no equivalent "zoom %" readout yet. */}

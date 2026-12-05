@@ -112,6 +112,7 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 ## Classroom website (stem4schools.net)
 
 - Every push to `main` builds and syncs into the website repo (`technically-speaking-website`, `/tools/3d-cad/`) in about a minute (workflow secret `WEBSITE_REPO_TOKEN`). Classes, student pages and `/api` live in that repo.
+- **Manual** button (AppShell top strip) opens `public/manual/Retro-CAD-Student-Guide.pdf`. Source is `docs/manual/manual.html` (print to PDF with headless Edge; screenshots in git-ignored `docs/manual/img/`, emails covered by `.hide` patches) — after rebuilding the PDF, copy it to `public/manual/` too.
 - Login prompt (AppShell): student log in / guest (`sessionStorage['retrocad-guest']`); `?loadProjectId=` skips it.
 - Cloud save: one class → always that class; several → dropdown incl. Personal. Every cloud write attaches a `captureThumbnail()` (null on failure, never blocks; skipping it wipes the stored one).
 - Teacher opening student work → feedback mode (`feedbackRef`): saves go to a NEW copy in the student's folder; the original is never overwritten.

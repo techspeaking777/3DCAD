@@ -201,6 +201,17 @@ export default function AppShell() {
             </>
           ))}
           <button
+            onClick={() => window.open(import.meta.env.BASE_URL + 'manual/Retro-CAD-Student-Guide.pdf', '_blank')}
+            title="Open the Student Guide: names for everything on the screen"
+            style={{
+              background: 'transparent', border: '1px solid #FFC107', borderRadius: 4,
+              color: '#FFC107', fontFamily: 'monospace', fontSize: 11, letterSpacing: '0.05em',
+              padding: '4px 10px', cursor: 'pointer', whiteSpace: 'nowrap',
+            }}
+          >
+            Manual
+          </button>
+          <button
             onClick={() => window.open('/retrocad-plus', '_blank')}
             title="Learn about RetroCAD+"
             style={{

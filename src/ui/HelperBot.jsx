@@ -141,7 +141,7 @@ function boltLine(rib, hasBody, info) {
   }
   if (!WALKED.includes(op)) return null
   const cut = isCut(op), rev = op.startsWith('revolve')
-  if (rib.step === 1) return cut ? 'Click the face of your model where the cut goes in.' : 'Choose a plane, or a face of your model, to draw on.'
+  if (rib.step === 1) return cut ? 'Click the face of your model where the cut goes in.' : 'Choose a sketch plane, or a face of your model, to draw on.'
   if (rib.step === 2) return cut ? 'Draw the shape of the hole, then press ✓ Finish sketch up here.' : 'Draw a closed shape, then press ✓ Finish sketch up here.'
   if (rib.step === 3 && rev) return 'Move the mouse round the axis, or type an angle here (360 = all the way round), then ✓ Apply.'
   if (rib.step === 3) return cut ? 'How deep is the cut? Type it here, then ✓ Apply.' : 'How thick? Type a depth here (or drag), then ✓ Apply.'

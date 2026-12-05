@@ -8,8 +8,8 @@ import { publishRibbon, clearRibbon } from './helperBus.js'
 // looked up by the step's label (lower-case). A step can carry its own `tip`
 // instead. Keep them short and plain — one or two sentences.
 export const STEP_TIPS = {
-  'pick plane': 'Choose where your sketch sits: a work plane (XY, XZ, YZ) or any flat face of a body. Offset Plane makes a new plane parallel to one you pick.',
-  'pick start plane': 'Choose the plane or flat face the first shape is drawn on.',
+  'pick plane': 'Choose where your sketch sits: a sketch plane (XY, XZ, YZ) or any flat face of a body. Offset Plane makes a new plane parallel to one you pick.',
+  'pick start plane': 'Choose the sketch plane or flat face the first shape is drawn on.',
   'draw profile': 'Draw the closed outline with the sketch tools, then Finish. Cancel throws the sketch away.',
   'sketch profile': 'Draw the closed shape that will be swept along the path, then Finish.',
   'sketch profiles': 'Draw each shape the loft blends between.',

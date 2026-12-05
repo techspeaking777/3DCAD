@@ -1393,7 +1393,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
       {displayFeatures.length === 0 && (
         <div style={{margin:12, padding:'20px 12px', color:'#5a6b85', textAlign:'center',
           fontSize:11, letterSpacing:'0.04em', border:'1px dashed #2a2a4a', borderRadius:4}}>
-          No features yet.<br/>Click EXTRUDE, then<br/>a work plane, to start.
+          No features yet.<br/>Click EXTRUDE, then<br/>a sketch plane, to start.
         </div>
       )}
 
@@ -16573,10 +16573,10 @@ const App3D = forwardRef(function App3D(props, ref) {
               if (extrudeOffsetMode) return 'Click a plane or face to offset from'
               // No geometric rule can guess "which way is up" for an arbitrary
               // face, so the Tab escape hatch is named right in the hint.
-              if (isRev) return 'Click the plane your shape will be drawn on.'
+              if (isRev) return 'Click the sketch plane your shape will be drawn on.'
               return isCut
-                ? 'Click a plane or face on the solid you want to cut. Hover a face and press Tab to turn the sketch.'
-                : 'Click a flat plane or a face on your model to sketch on. Hover a face and press Tab to turn the sketch.'
+                ? 'Click a sketch plane or a face on the solid you want to cut. Hover a face and press Tab to turn the sketch.'
+                : 'Click a sketch plane or a face on your model to sketch on. Hover a face and press Tab to turn the sketch.'
             })()}
             action={
               (!extrudeState && !sketchMode)
@@ -16845,7 +16845,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                     : sketchMode && loftState.currentIdx > 0
                       ? `Draw the next shape — or use POINT to end the loft at a tip — then Finish. (Shape ${loftState.currentIdx+1})`
                       : `Draw a shape, then Next to add another further along. (Shape ${loftState.currentIdx+1} of ${Math.max(loftState.profiles.length, loftState.currentIdx+1)})`)
-              : 'Click the plane or a face for your first shape.'}
+              : 'Click a sketch plane or a face for your first shape.'}
             action={!loftState ? [
               { label: hideWorkPlanesManual ? '◻ Show Planes' : '◻ Hide Planes', enabled:true,
                 onClick: () => setHideWorkPlanesManual(p => !p) },
@@ -16873,7 +16873,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                   ? 'Move the mouse or type a distance, Enter to confirm'
                   : sweepOffsetMode
                     ? 'Click a plane or face to offset from'
-                    : 'Click the plane your path will be drawn on.')
+                    : 'Click the sketch plane your path will be drawn on.')
               : !sweepState.path
                 ? 'Draw the line your shape will travel along, then press Finish.'
                 : sweepState.armed
@@ -16929,7 +16929,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                   ? 'Move the mouse or type a distance, Enter to confirm'
                   : springOffsetMode
                     ? 'Click a plane or face to offset from'
-                    : 'Click the plane your spring will be drawn on.')
+                    : 'Click the sketch plane your spring will be drawn on.')
               : !springState.armed
                 ? (revolveSketchWarning || 'Draw the wire\'s cross-section (a circle is usual) and an axis line (REV AXIS) beside it — the spring grows the way you draw the line — then press Finish.')
                 : ((springProblem || springBuildError)

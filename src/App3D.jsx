@@ -7132,7 +7132,9 @@ const App3D = forwardRef(function App3D(props, ref) {
       // to derive a rotation axis from the same click, Snap Move/Set Pivot
       // simply never look at it. Purely additive: no existing caller reads
       // anything but `.point`.
-      return [{ point: [geo.center.x, geo.center.y, geo.center.z], normal: [geo.normal.x, geo.normal.y, geo.normal.z] }]
+      // `ring` = the circle/arc itself (mm points) so Snap Move / Set Pivot
+      // can light up the edge whose centre they're snapping to.
+      return [{ point: [geo.center.x, geo.center.y, geo.center.z], normal: [geo.normal.x, geo.normal.y, geo.normal.z], ring: geo.points.map(p => [p.x, p.y, p.z]) }]
     }
     const pts = geo.points
     const first = pts[0], last = pts[pts.length-1]
@@ -8311,7 +8313,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (moveCopy3dSnapStep === 1 && edgeHit.solidId !== moveCopy3dSel) { setMoveCopy3dSnapHover(null); return }
     const candidates = getEdgeSnapCandidates(vp, edgeHit.solidId, edgeHit.edgeId)
     const nearest = nearestSnapCandidate(candidates, edgeHit.point)
-    setMoveCopy3dSnapHover(nearest ? { solidId: edgeHit.solidId, point: nearest.point } : null)
+    setMoveCopy3dSnapHover(nearest ? { solidId: edgeHit.solidId, point: nearest.point, ring: nearest.ring } : null)
   }
 
   function handleSnapMoveClick(e) {
@@ -8337,7 +8339,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (!edgeHit || edgeHit.edgeId == null) { setMoveCopy3dPivotHover(null); return }
     const candidates = getEdgeSnapCandidates(vp, edgeHit.solidId, edgeHit.edgeId)
     const nearest = nearestSnapCandidate(candidates, edgeHit.point)
-    setMoveCopy3dPivotHover(nearest ? { solidId: edgeHit.solidId, point: nearest.point } : null)
+    setMoveCopy3dPivotHover(nearest ? { solidId: edgeHit.solidId, point: nearest.point, ring: nearest.ring } : null)
   }
 
   function handleSetPivotClick(e) {
@@ -8377,6 +8379,23 @@ const App3D = forwardRef(function App3D(props, ref) {
       return s
     }
 
+    // A centre snap lights up its circle/arc too (thick orange over a dark
+    // edge), so it's clear which edge the centre belongs to.
+    const drawRing = (ring) => {
+      if (!ring || ring.length < 2) return
+      const s = ring.map(toScreen)
+      if (s.some(q => !q)) return
+      ctx.save(); ctx.lineJoin = 'round'; ctx.lineCap = 'round'
+      for (const [w, c] of [[6, 'rgba(0,0,0,0.55)'], [3.5, color]]) {
+        ctx.strokeStyle = c; ctx.lineWidth = w
+        ctx.beginPath(); ctx.moveTo(s[0].x, s[0].y)
+        for (let i = 1; i < s.length; i++) ctx.lineTo(s[i].x, s[i].y)
+        ctx.stroke()
+      }
+      ctx.restore()
+    }
+    drawRing(p1?.ring)
+    drawRing(hover?.ring)
     const p1Screen = p1 ? drawDot(p1.point) : null
     const hoverScreen = hover ? drawDot(hover.point) : null
     if (p1Screen && hoverScreen) {

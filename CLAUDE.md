@@ -62,7 +62,7 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 - **Fit** (F, `zoomToFit`): camera-space fit of visible vertices, resets `camera.zoom`. In a sketch use `fitSketch` → `zoomToWorldPoints` (sketch lines are on the overlay, not in the scene).
 - **Face hover for sketching**: hovered face lit pale green fill + 3 px green outline (`facePickBoundaryLoops`); frame from `faceHitToPlane(hit, overrideEdge, {frameOnly:true})` so preview = click; bottom edge + arrow ORANGE (#FF9800) with a dark edge; Tab cycles the bottom edge. Keep `FacePlane.viewCenter` when copying/offsetting a FacePlane.
 - **Shared live preview**: Extrude/Revolve/Loft/Sweep/Spring all use ONE slot (`showExtrudeSolidPreview`, outside `solidsGroup`). An effect may only hide it when it owns the session. Cut variants are red and glow targets red (`highlightJoinMembers`).
-- **Move gizmo** is a fixed world size; handles are click-then-move.
+- **Move gizmo** is a fixed world size; handles are click-then-move. **Snap Move / Set Pivot**: a circle/arc centre snap also outlines that edge in orange (`ring` on the `getEdgeSnapCandidates` candidate, drawn by `drawSnapMoveOverlay`; P1's ring stays lit in step 2).
 - **X-ray** (X): view-only, never saved. **Model health** (Ctrl+Shift+H, `ModelHealthPanel`, worker `shapeHealth`): dev view of faces/edges/validity — use it when a simple part has too many faces.
 
 ## Sketch

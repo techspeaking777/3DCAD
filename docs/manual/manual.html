@@ -1,0 +1,412 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<title>Retro CAD — Student Guide</title>
+<style>
+  @page { size: A4; margin: 0; }
+  * { box-sizing: border-box; }
+  html, body { margin: 0; padding: 0; }
+  body { font-family: "Segoe UI", Arial, sans-serif; color: #1b1d2a; font-size: 10.5pt; line-height: 1.38; background: #888; }
+  .page { width: 210mm; height: 297mm; padding: 13mm 12mm 12mm; background: #fff; position: relative; overflow: hidden; page-break-after: always; margin: 0 auto; }
+  @media screen { .page { margin: 8mm auto; box-shadow: 0 2px 12px rgba(0,0,0,.4); } }
+  .page:last-child { page-break-after: auto; }
+
+  h1, h2, h3 { font-family: "Consolas", "Courier New", monospace; letter-spacing: .04em; margin: 0; }
+  h1 { font-size: 34pt; line-height: 1; }
+  h2 { font-size: 17pt; padding-bottom: 2mm; margin-bottom: 3mm; border-bottom: 2.5px solid #1b1d2a; display: flex; align-items: baseline; gap: 3mm; }
+  h2 .num { background: #1b1d2a; color: #FFC107; padding: 0 2.5mm; border-radius: 2px; font-size: 13pt; }
+  h3 { font-size: 11pt; margin: 3.5mm 0 1.5mm; color: #1b1d2a; text-transform: uppercase; }
+  .orange { color: #FF9800; } .cyan { color: #29B6F6; }
+  p { margin: 0 0 2mm; }
+  .lead { font-size: 11pt; color: #3b3f55; margin-bottom: 4mm; }
+  .foot { position: absolute; bottom: 7mm; left: 12mm; right: 12mm; display: flex; justify-content: space-between; font: 8pt Consolas, monospace; color: #8a8fa8; border-top: 1px solid #ddd; padding-top: 1.5mm; }
+
+  /* screenshot with numbered markers */
+  .shot { position: relative; width: 100%; border: 1.5px solid #1b1d2a; border-radius: 3px; overflow: hidden; }
+  .shot > img { display: block; width: 100%; }
+  .crop { position: relative; width: 100%; overflow: hidden; border: 1.5px solid #1b1d2a; border-radius: 3px; }
+  .crop > img { position: absolute; display: block; max-width: none; }
+  .callout { position: relative; padding: 9mm 0; }
+  .callout .m.up { top: 3.5mm; }
+  .callout .m.dn { top: auto; bottom: 3.5mm; transform: translate(-50%, 50%); }
+  .callout .m::after { content: ""; position: absolute; left: 50%; width: 1.6px; height: 3.2mm; background: #111; transform: translateX(-50%); }
+  .callout .m.up::after { top: 100%; }
+  .callout .m.dn::after { bottom: 100%; }
+  .m { position: absolute; transform: translate(-50%, -50%); width: 6mm; height: 6mm; border-radius: 50%;
+       background: #FFC107; color: #111; border: 1.6px solid #111; font: bold 8.5pt Consolas, monospace;
+       display: flex; align-items: center; justify-content: center; box-shadow: 0 0 0 1.5px #fff; z-index: 3; }
+  .zone { position: absolute; border: 2px dashed #FFC107; border-radius: 3px; z-index: 2; box-shadow: 0 0 0 1px rgba(0,0,0,.35); }
+  .hide { position: absolute; background: #0d0f1a; z-index: 2; color: #9aa4bf; font: 7pt Consolas, monospace;
+          display: flex; align-items: center; justify-content: flex-end; gap: 6px; padding-right: 6px; }
+  .hide b { border: 1px solid #29B6F6; color: #29B6F6; font-weight: normal; padding: 0 4px; border-radius: 2px; }
+
+  /* numbered key */
+  .key { columns: 2; column-gap: 7mm; margin-top: 4mm; }
+  .key div { break-inside: avoid; display: flex; gap: 2.5mm; margin-bottom: 2.2mm; }
+  .key .n { flex: 0 0 5.6mm; height: 5.6mm; border-radius: 50%; background: #FFC107; border: 1.4px solid #111;
+            font: bold 8pt Consolas, monospace; display: flex; align-items: center; justify-content: center; margin-top: .3mm; }
+  .key b { font-family: Consolas, monospace; }
+
+  /* drawing aids grid */
+  .aids { display: grid; grid-template-columns: repeat(3, 1fr); gap: 3.5mm; }
+  .aid { border: 1.3px solid #c9cde0; border-radius: 3px; overflow: hidden; }
+  .aid .pic { position: relative; overflow: hidden; container-type: inline-size; height: 27mm; background: #fff; display: flex; align-items: center; justify-content: center; border-bottom: 1.3px solid #e3e6f2; }
+  .aid .pic img { max-width: 100%; max-height: 100%; object-fit: contain; }
+  .aid .pic img.z { position: absolute; max-width: none; max-height: none; }
+  .aid .txt { padding: 1.8mm 2.2mm 2.2mm; font-size: 9pt; line-height: 1.3; }
+  .aid .txt > b:first-child { display: block; font-family: Consolas, monospace; font-size: 9.5pt; margin-bottom: .6mm; }
+  .tag { display: inline-block; font: bold 8pt Consolas, monospace; padding: 0 1.3mm; border-radius: 2px; color: #fff; }
+
+  /* tool tables */
+  table { width: 100%; border-collapse: collapse; font-size: 9pt; }
+  td { padding: 1mm 1.5mm; vertical-align: top; border-bottom: 1px solid #e6e8f2; }
+  td:first-child { font-family: Consolas, monospace; font-weight: bold; white-space: nowrap; width: 27mm; }
+  .cols2 { display: grid; grid-template-columns: 1fr 1fr; gap: 6mm; }
+  .pill { font: bold 7.5pt Consolas, monospace; border-radius: 2px; padding: 0 1.2mm; margin-left: 1mm; vertical-align: 1px; }
+  .simple { background: #e0f2f1; color: #00796b; } .complex { background: #ede7f6; color: #5e35b1; }
+
+  .gloss { columns: 2; column-gap: 8mm; font-size: 9.2pt; }
+  .gloss p { break-inside: avoid; margin: 0 0 1.9mm; }
+  .gloss b { font-family: Consolas, monospace; }
+  .gloss .pg { color: #8a8fa8; font: 8pt Consolas, monospace; }
+  .note { background: #fff8e1; border-left: 3px solid #FFC107; padding: 2mm 3mm; font-size: 9.3pt; margin-top: 3mm; }
+</style>
+</head>
+<body>
+
+<!-- ───────────────────────── 1 · COVER ───────────────────────── -->
+<section class="page">
+  <div style="margin-top:8mm">
+    <h1><span class="orange">RETRO</span> <span class="cyan">CAD</span></h1>
+    <div style="font:bold 15pt Consolas,monospace;margin-top:3mm;letter-spacing:.06em">STUDENT GUIDE · NAMES FOR EVERYTHING ON THE SCREEN</div>
+    <p class="lead" style="margin-top:4mm">When a video says “click the sketch plane” or “look at the feature steps bar”, this guide shows you exactly what that means. Keep it next to you while you work.</p>
+  </div>
+  <div class="shot" style="width:78%;margin:6mm auto 0"><img src="img/130.png" alt="Start screen">
+    <div class="m" style="left:37.5%;top:43.2%">1</div>
+    <div class="m" style="left:37.5%;top:53%">2</div>
+    <div class="m" style="left:15%;top:96.5%">3</div>
+  </div>
+  <div class="key" style="width:78%;margin:4mm auto 0;columns:1">
+    <div><span class="n">1</span><span><b>1 PLAYER</b> — start a <b>new project</b> (or press Enter).</span></div>
+    <div><span class="n">2</span><span><b>2 PLAYER</b> — <b>open</b> a project you saved before.</span></div>
+    <div><span class="n">3</span><span><b>TIP</b> — a new hint every time Retro CAD opens. Worth a read!</span></div>
+  </div>
+  <h3 style="margin-top:8mm">What's inside</h3>
+  <table style="width:78%;margin:0 auto;font-size:10pt">
+    <tr><td>Page 2</td><td>The 3D screen — Feature tools, Monkey bar, Canvas, Feature tree, File bar…</td></tr>
+    <tr><td>Page 3</td><td>The sketch screen — Drawing tools, Edit and Modify tools, Sketch canvas</td></tr>
+    <tr><td>Page 4</td><td>The two steps bars — how every tool walks you through it</td></tr>
+    <tr><td>Page 5</td><td>Drawing aids — snap markers, guide lines and the yellow closed shape</td></tr>
+    <tr><td>Page 6</td><td>Every tool in one line</td></tr>
+    <tr><td>Page 7</td><td>Glossary A–Z</td></tr>
+  </table>
+  <div class="note" style="width:78%;margin:6mm auto 0"><b>SIMPLE or COMPLEX?</b> Retro CAD opens in <b>SIMPLE</b>, which shows only the six starter tools. Click the switch on the Monkey bar to see every tool (<b>COMPLEX</b>). It remembers your choice.</div>
+  <div class="foot"><span>RETRO CAD · Student Guide</span><span>stem4schools.net</span><span>1</span></div>
+</section>
+
+<!-- ───────────────────────── 2 · 3D SCREEN ───────────────────────── -->
+<section class="page">
+  <h2>THE 3D SCREEN</h2>
+  <p class="lead">This is where you build your model. Shown here with EXTRUDE picked, waiting for you to pick a sketch plane.</p>
+  <div class="shot"><img src="img/131.webp" alt="3D screen">
+    <div class="hide" style="left:56.7%;top:0.9%;width:15.8%;height:3.1%">● your.login@school</div>
+    <div class="m" style="left:9.75%;top:2.4%">1</div>
+    <div class="m" style="left:5%;top:20%">2</div>
+    <div class="m" style="left:41.75%;top:8%">3</div>
+    <div class="m" style="left:16.1%;top:11.6%">4</div>
+    <div class="m" style="left:78%;top:8%">5</div>
+    <div class="m" style="left:9.5%;top:15.6%">6</div>
+    <div class="m" style="left:29.6%;top:15.6%">7</div>
+    <div class="m" style="left:53.5%;top:18.4%">8</div>
+    <div class="m" style="left:78.5%;top:15.6%">9</div>
+    <div class="m" style="left:20%;top:70%">10</div>
+    <div class="m" style="left:63%;top:45%">11</div>
+    <div class="m" style="left:44.2%;top:50%">12</div>
+    <div class="m" style="left:86.3%;top:26.3%">13</div>
+    <div class="m" style="left:88.5%;top:34%">14</div>
+    <div class="m" style="left:93%;top:22.3%">15</div>
+    <div class="m" style="left:19.85%;top:97.3%">16</div>
+    <div class="m" style="left:70%;top:97.3%">17</div>
+  </div>
+  <div class="key">
+    <div><span class="n">1</span><span><b>Tabs</b> — 3D MODEL builds parts; DRAWING makes 2D drawings and drawing sheets.</span></div>
+    <div><span class="n">2</span><span><b>Feature tools</b> — the tools that build and change your model (Extrude, Cutout…).</span></div>
+    <div><span class="n">3</span><span><b>Monkey bar</b> — the things that take your model into the real world: measure, export, colour, view.</span></div>
+    <div><span class="n">4</span><span><b>SIMPLE / COMPLEX switch</b> — starter tools only, or every tool.</span></div>
+    <div><span class="n">5</span><span><b>X-RAY</b> (see through bodies) and <b>HELPER</b> (turns Bolt on or off) — also on the Monkey bar.</span></div>
+    <div><span class="n">6</span><span><b>Feature steps bar</b> — the tool you're using and its steps. The blue step is where you are now.</span></div>
+    <div><span class="n">7</span><span><b>Step options</b> — buttons for the current step (here: Hide Planes, Offset Plane).</span></div>
+    <div><span class="n">8</span><span><b>Hint line</b> — tells you exactly what to do next.</span></div>
+    <div><span class="n">9</span><span><b>Esc · cancel</b> — press Esc to stop the tool.</span></div>
+    <div><span class="n">10</span><span><b>Canvas</b> — the 3D space your model lives in.</span></div>
+    <div><span class="n">11</span><span><b>Sketch planes</b> — XY (blue), XZ (red), YZ (green). Click one to start drawing on it.</span></div>
+    <div><span class="n">12</span><span><b>Bolt</b> — your helper robot. He points to the next thing to click.</span></div>
+    <div><span class="n">13</span><span><b>View cube</b> — click a face (TOP, FRONT, RIGHT) to look from that side. The house button is the home view.</span></div>
+    <div><span class="n">14</span><span><b>Orbit · Pan · Zoom</b> — turn, slide or zoom the view (or use the mouse).</span></div>
+    <div><span class="n">15</span><span><b>Feature tree</b> — a list of every feature you've made, in order. Click one to edit it.</span></div>
+    <div><span class="n">16</span><span><b>File bar</b> — undo, new, save, open, import and cloud save.</span></div>
+    <div><span class="n">17</span><span><b>Grid controls</b> — grid on/off, grid size and SNAP (also on the File bar).</span></div>
+  </div>
+  <div class="foot"><span>RETRO CAD · Student Guide</span><span>The 3D screen</span><span>2</span></div>
+</section>
+
+<!-- ───────────────────────── 3 · SKETCH SCREEN ───────────────────────── -->
+<section class="page">
+  <h2>THE SKETCH SCREEN</h2>
+  <p class="lead">After you pick a sketch plane, the view turns flat and you draw your <b>profile</b> (the outline that becomes solid). Shown here drawing a LINE for an Extrude.</p>
+  <div class="shot"><img src="img/132.webp" alt="Sketch screen">
+    <div class="hide" style="left:56.7%;top:1.1%;width:15.8%;height:3.1%">● your.login@school</div>
+    <div class="m" style="left:4.4%;top:50%">1</div>
+    <div class="m" style="left:8.6%;top:6.7%">2</div>
+    <div class="m" style="left:12.5%;top:6.7%">3</div>
+    <div class="m" style="left:14.45%;top:9.2%">4</div>
+    <div class="m" style="left:40%;top:9.2%">5</div>
+    <div class="m" style="left:78%;top:9%">6</div>
+    <div class="m" style="left:4.75%;top:15.8%">7</div>
+    <div class="m" style="left:4.75%;top:23%">8</div>
+    <div class="m" style="left:26%;top:30.8%">9</div>
+    <div class="m" style="left:47.5%;top:51%">10</div>
+    <div class="m" style="left:70%;top:75%">11</div>
+    <div class="m" style="left:93%;top:22%">12</div>
+    <div class="m" style="left:23.7%;top:97.6%">13</div>
+    <div class="m" style="left:40.5%;top:94.7%">14</div>
+    <div class="m" style="left:51.5%;top:94.7%">15</div>
+    <div class="m" style="left:79.25%;top:97.6%">16</div>
+  </div>
+  <div class="key">
+    <div><span class="n">1</span><span><b>Drawing tools</b> — Line, Circle, Spline, Text and the rest. They replace the Feature tools while you sketch.</span></div>
+    <div><span class="n">2</span><span><b>Plane badge</b> — which sketch plane you're drawing on (here XY).</span></div>
+    <div><span class="n">3</span><span><b>Reframe</b> (F) — snaps back to a flat view and fits your sketch on screen.</span></div>
+    <div><span class="n">4</span><span><b>Edit tools</b> — Trim, Delete, Extend, Corner, Join: tidy up lines.</span></div>
+    <div><span class="n">5</span><span><b>Modify tools</b> — Move, Rotate, Scale, Mirror, Centre: change the lines you picked.</span></div>
+    <div><span class="n">6</span><span><b>X-RAY and HELPER</b> — still there while you sketch.</span></div>
+    <div><span class="n">7</span><span><b>Feature steps bar</b> — the feature you're making. Here it shows ✕ Cancel and ✓ Finish sketch. <i>See page 4.</i></span></div>
+    <div><span class="n">8</span><span><b>Drawing tool steps bar</b> — the drawing tool you're using, its modes and its own hint. <i>See page 4.</i></span></div>
+    <div><span class="n">9</span><span><b>Bolt</b> — standing under the button you need next.</span></div>
+    <div><span class="n">10</span><span><b>Origin</b> — the blue dot where the two axes cross: the centre (0, 0) of the sketch.</span></div>
+    <div><span class="n">11</span><span><b>Sketch canvas</b> — the flat sheet you draw on. The dots are the grid.</span></div>
+    <div><span class="n">12</span><span><b>Feature tree</b> — your new feature appears here when you finish.</span></div>
+    <div><span class="n">13</span><span><b>File bar (sketch)</b> — undo, save, open, PDF, import and export DXF.</span></div>
+    <div><span class="n">14</span><span><b>Grid · size · SNAP</b> — SNAP makes clicks jump to the grid dots.</span></div>
+    <div><span class="n">15</span><span><b>FIRM / CONST</b> — firm lines become solid; <b>construction</b> lines (dashed) are only guides.</span></div>
+    <div><span class="n">16</span><span><b>Zoom %</b> — how far you are zoomed in.</span></div>
+  </div>
+  <div class="foot"><span>RETRO CAD · Student Guide</span><span>The sketch screen</span><span>3</span></div>
+</section>
+
+<!-- ───────────────────────── 4 · STEPS BARS ───────────────────────── -->
+<section class="page">
+  <h2>THE TWO STEPS BARS</h2>
+  <p class="lead">Every tool in Retro CAD walks you through it one step at a time. Read the bars from <b>left to right</b>, and always read the <b>hint line</b> underneath.</p>
+
+  <h3>Feature steps bar <span style="font-weight:normal;text-transform:none">— the big tool (Extrude, Cutout, Fillet…)</span></h3>
+  <div class="callout">
+    <div class="crop" style="aspect-ratio: 740/76"><img src="img/132.webp" alt="" style="width:270.27%;left:-12.84%;top:-197.4%"></div>
+    <div class="m up" style="left:7%">A</div>
+    <div class="m up" style="left:17.2%">B</div>
+    <div class="m up" style="left:32.4%">C</div>
+    <div class="m up" style="left:50.3%">D</div>
+    <div class="m up" style="left:68%">E</div>
+    <div class="m up" style="left:87.8%">F</div>
+    <div class="m dn" style="left:22%">G</div>
+  </div>
+  <div class="key">
+    <div><span class="n">A</span><span><b>Tool name</b> — the feature tool you picked.</span></div>
+    <div><span class="n">B</span><span><b>Done step ✓</b> — click it to go back and change that step.</span></div>
+    <div><span class="n">C</span><span><b>Current step</b> — the one you're on, filled in the tool's colour.</span></div>
+    <div><span class="n">D</span><span><b>Step options</b> — buttons and number boxes for this step only (here ✕ Cancel).</span></div>
+    <div><span class="n">E</span><span><b>✓ Finish sketch / ✓ Apply</b> — the button that moves you on. Green or filled buttons are the “go” buttons.</span></div>
+    <div><span class="n">F</span><span><b>Later steps</b> — grey until you reach them. Hover any step to read what it does.</span></div>
+    <div><span class="n">G</span><span><b>Hint line</b> — one short sentence telling you what to do now.</span></div>
+  </div>
+
+  <h3 style="margin-top:6mm">Drawing tool steps bar <span style="font-weight:normal;text-transform:none">— the drawing tool (Line, Circle, Trim…)</span></h3>
+  <div class="callout">
+    <div class="crop" style="aspect-ratio: 740/80"><img src="img/132.webp" alt="" style="width:270.27%;left:-12.84%;top:-290%"></div>
+    <div class="m up" style="left:7%">H</div>
+    <div class="m up" style="left:17.6%">I</div>
+    <div class="m up" style="left:40.8%">J</div>
+    <div class="m up" style="left:63.6%">K</div>
+    <div class="m up" style="left:75.7%">L</div>
+    <div class="m dn" style="left:27.7%">M</div>
+  </div>
+  <div class="key">
+    <div><span class="n">H</span><span><b>Drawing tool name</b> — the drawing tool you picked (here LINE).</span></div>
+    <div><span class="n">I</span><span><b>Current step</b> — here 1 START: click where the line begins.</span></div>
+    <div><span class="n">J</span><span><b>Modes</b> — picture buttons for the different ways the tool works. Some tools also show size boxes here (WIDTH, HEIGHT…).</span></div>
+    <div><span class="n">K</span><span><b>Helpers</b> — extra options like T (tangent) and P (perpendicular).</span></div>
+    <div><span class="n">L</span><span><b>Next step</b> — here 2 END: click where the line ends.</span></div>
+    <div><span class="n">M</span><span><b>Drawing hint</b> — what this drawing tool needs from you.</span></div>
+  </div>
+
+  <div class="note"><b>The golden rule:</b> look at the bars, not around the screen. The <b>blue / coloured step</b> is where you are, the <b>hint line</b> says what to do, and the <b>green ✓ button</b> moves you on. <b>Esc</b> cancels. Bolt stands next to whatever you need to click.</div>
+  <div class="foot"><span>RETRO CAD · Student Guide</span><span>The steps bars</span><span>4</span></div>
+</section>
+
+<!-- ───────────────────────── 5 · DRAWING AIDS ───────────────────────── -->
+<section class="page">
+  <h2>DRAWING AIDS</h2>
+  <p class="lead">While you draw, little markers pop up to help you click in exactly the right place. When you see one, clicking <b>snaps</b> to it.</p>
+  <div class="aids">
+    <div class="aid"><div class="pic"><img class="z" src="img/133.png" alt="" style="width:calc(1.8 * 100cqw);left:calc(50% - 0.8238 * 100cqw);top:calc(50% - 0.1751 * 100cqw)"></div><div class="txt"><b><span class="tag" style="background:#1565C0">160.0 mm</span> <span class="tag" style="background:#8E24AA">0.0°</span></b>The <b>length tag</b> and <b>angle tag</b> of the line you are drawing. Type a number to set it exactly. 0° points right, 90° up, 180° left, 270° down.</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/133.png" alt="" style="width:calc(2.2 * 100cqw);left:calc(50% - 1.8627 * 100cqw);top:calc(50% - 0.2467 * 100cqw)"></div><div class="txt"><b style="color:#29B6F6">— HORIZ</b>The <b>horizontal lock</b>: the line has snapped perfectly flat.</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/134.png" alt="" style="width:calc(1.5 * 100cqw);left:calc(50% - 0.3003 * 100cqw);top:calc(50% - 0.4658 * 100cqw)"></div><div class="txt"><b style="color:#29B6F6">| VERT</b>The <b>vertical lock</b>: the line has snapped perfectly straight up and down.</div></div>
+    <div class="aid"><div class="pic"><img src="img/135.png" alt=""></div><div class="txt"><b style="color:#FF9800">Guide line</b>An orange dashed line from an orange dot: your point lines up exactly with that point. Hold <b>Shift</b> to stay locked on it.</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/136.png" alt="" style="width:calc(2.2 * 100cqw);left:calc(50% - 0.3095 * 100cqw);top:calc(50% - 0.2143 * 100cqw)"></div><div class="txt"><b style="color:#d4a800">END</b>A yellow circle: you'll snap to the <b>end</b> of a line. Clicking here <b>connects</b> the lines, which is how outlines close.</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/138.png" alt="" style="width:calc(2.2 * 100cqw);left:calc(50% - 1.1026 * 100cqw);top:calc(50% - 0.2066 * 100cqw)"></div><div class="txt"><b style="color:#FF9800">MID</b>An orange diamond: the exact <b>middle</b> of a line.</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/137.png" alt="" style="width:calc(2.2 * 100cqw);left:calc(50% - 0.6494 * 100cqw);top:calc(50% - 0.2346 * 100cqw)"></div><div class="txt"><b style="color:#43A047">ON</b>A green cross: somewhere <b>on</b> a line (not the end or middle).</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/140.png" alt="" style="width:calc(1.6 * 100cqw);left:calc(50% - 0.7420 * 100cqw);top:calc(50% - 1.0998 * 100cqw)"></div><div class="txt"><b style="color:#1E88E5">CTR</b>A blue crosshair: the <b>centre</b> of a circle or arc.</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/141.png" alt="" style="width:calc(1.5 * 100cqw);left:calc(50% - 0.9910 * 100cqw);top:calc(50% - 0.4505 * 100cqw)"></div><div class="txt"><b style="color:#E91E63">TAN</b>A pink circle with a bar: the line will just <b>touch</b> the curve (tangent).</div></div>
+    <div class="aid"><div class="pic"><img class="z" src="img/142.png" alt="" style="width:calc(0.9 * 100cqw);left:calc(50% - 0.4583 * 100cqw);top:calc(50% - 0.3778 * 100cqw)"></div><div class="txt"><b style="color:#26C6DA">PERP</b>A cyan square corner: the line will be at <b>90°</b> to the other line (perpendicular).</div></div>
+    <div class="aid"><div class="pic"><img src="img/139.png" alt=""></div><div class="txt"><b style="color:#e69500">Yellow closed shape</b>The outline is <b>closed</b>, so it can become solid. No yellow means there's a gap somewhere.</div></div>
+    <div class="aid"><div class="pic" style="flex-direction:column;gap:2mm">
+        <svg width="70" height="70" viewBox="0 0 70 70"><path d="M8 58 L35 12 L62 58" fill="none" stroke="#222" stroke-width="2"/><circle cx="62" cy="58" r="9" fill="none" stroke="#e53935" stroke-width="3"/><circle cx="8" cy="58" r="9" fill="none" stroke="#e53935" stroke-width="3"/></svg>
+      </div><div class="txt"><b style="color:#e53935">Red rings</b>Something is wrong at that spot: an <b>open end</b> (a gap), or the shape <b>crosses itself</b>. Fix it, then press Finish again.</div></div>
+  </div>
+  <div class="note" style="margin-top:4mm"><b>Also on the sketch:</b> the <b>origin</b> is the blue dot (0, 0) where the light-blue <b>axes</b> cross. Small black dots are <b>line ends</b>. <b>Dashed grey lines</b> are construction lines, which are guides only and never become solid.</div>
+  <div class="foot"><span>RETRO CAD · Student Guide</span><span>Drawing aids</span><span>5</span></div>
+</section>
+
+<!-- ───────────────────────── 6 · TOOLS ───────────────────────── -->
+<section class="page">
+  <h2>EVERY TOOL IN ONE LINE</h2>
+  <div class="cols2">
+    <div>
+      <h3 style="margin-top:0">Feature tools</h3>
+      <table>
+        <tr><td>EXTRUDE<span class="pill simple">S</span></td><td>Pulls a sketch up into a solid.</td></tr>
+        <tr><td>CUTOUT<span class="pill simple">S</span></td><td>Cuts a sketched shape into a body (a hole or a pocket).</td></tr>
+        <tr><td>FILLET<span class="pill simple">S</span></td><td>Rounds edges, or bevels them (Chamfer).</td></tr>
+        <tr><td>MIRROR<span class="pill simple">S</span></td><td>Makes a mirror copy across a plane.</td></tr>
+        <tr><td>JOIN ±<span class="pill simple">S</span></td><td>+ merges bodies into one; − subtracts one body from another.</td></tr>
+        <tr><td>MOVE/COPY<span class="pill simple">S</span></td><td>Moves, turns or copies a body.</td></tr>
+        <tr><td>REVOLVE<span class="pill complex">C</span></td><td>Spins half a shape round an axis line (vases, wheels). REVOLVE CUT cuts instead.</td></tr>
+        <tr><td>LOFT ±<span class="pill complex">C</span></td><td>Blends smoothly between two or more shapes.</td></tr>
+        <tr><td>SWEEP ±<span class="pill complex">C</span></td><td>Pulls a shape along a path (pipes, handles).</td></tr>
+        <tr><td>SPRING ±<span class="pill complex">C</span></td><td>Winds a shape into a coil.</td></tr>
+        <tr><td>SHELL<span class="pill complex">C</span></td><td>Hollows a body out, leaving walls.</td></tr>
+        <tr><td>PATTERN<span class="pill complex">C</span></td><td>Repeats a body or cut in a grid or a circle.</td></tr>
+        <tr><td>SMOOTH<span class="pill complex">C</span></td><td>Rounds the whole body. Always its last step.</td></tr>
+      </table>
+      <p style="font-size:8.5pt;color:#666;margin-top:1.5mm"><span class="pill simple" style="margin:0">S</span> in SIMPLE &nbsp; <span class="pill complex" style="margin:0">C</span> COMPLEX only &nbsp; ± has an add and a cut version</p>
+
+      <h3>Monkey bar</h3>
+      <table>
+        <tr><td>FIT</td><td>Fits the whole model on screen (F).</td></tr>
+        <tr><td>SIMPLE</td><td>Switches between SIMPLE and COMPLEX.</td></tr>
+        <tr><td>MEASURE</td><td>Measures a line, a circle or point to point.</td></tr>
+        <tr><td>FACE DXF</td><td>Saves a flat face as a DXF (for laser cutting).</td></tr>
+        <tr><td>EXPORT STL</td><td>Saves bodies for 3D printing.</td></tr>
+        <tr><td>EXPORT STEP</td><td>Saves bodies for other CAD programs.</td></tr>
+        <tr><td>COLOR</td><td>Changes a body's colour.</td></tr>
+        <tr><td>X-RAY</td><td>See-through view (X).</td></tr>
+        <tr><td>HELPER</td><td>Turns Bolt on or off.</td></tr>
+      </table>
+    </div>
+    <div>
+      <h3 style="margin-top:0">Drawing tools</h3>
+      <table>
+        <tr><td>SELECT</td><td>Picks lines to change; drag corners to resize.</td></tr>
+        <tr><td>LINE</td><td>Lines, rectangles (R) and centre rectangles.</td></tr>
+        <tr><td>CIRCLE</td><td>Circles, and 3-point arcs (A).</td></tr>
+        <tr><td>SPLINE</td><td>A smooth curve through your clicks.</td></tr>
+        <tr><td>FILLET</td><td>Rounds or bevels a sketch corner.</td></tr>
+        <tr><td>TEXT</td><td>Letters you can extrude or cut.</td></tr>
+        <tr><td>OFFSET</td><td>A copy of a line or curve, a set distance away.</td></tr>
+        <tr><td>DIM</td><td>Adds a size; change the number to resize.</td></tr>
+        <tr><td>REV AXIS</td><td>The line Revolve and Spring spin round.</td></tr>
+        <tr><td>TRACE</td><td>Traces a picture into lines.</td></tr>
+        <tr><td>EDGE</td><td>Copies an edge of your model into the sketch.</td></tr>
+      </table>
+      <h3>Edit tools</h3>
+      <table>
+        <tr><td>TRIM</td><td>Cuts off the piece you click, up to where lines cross.</td></tr>
+        <tr><td>DELETE</td><td>Removes a whole line or curve.</td></tr>
+        <tr><td>EXTEND</td><td>Stretches a line until it meets the next one.</td></tr>
+        <tr><td>CORNER</td><td>Makes two lines meet in a sharp corner.</td></tr>
+        <tr><td>JOIN</td><td>Joins two loose ends together.</td></tr>
+      </table>
+      <h3>Modify tools</h3>
+      <table>
+        <tr><td>MOVE · ROTATE</td><td>Moves or turns the lines you picked (or copies them).</td></tr>
+        <tr><td>SCALE</td><td>Makes them bigger or smaller.</td></tr>
+        <tr><td>MIRROR</td><td>Flips them across a line.</td></tr>
+        <tr><td>CENTRE</td><td>Moves them so their middle sits on the origin.</td></tr>
+      </table>
+      <h3>File bar</h3>
+      <table>
+        <tr><td>UNDO · REDO</td><td>Ctrl+Z / Ctrl+Y.</td></tr>
+        <tr><td>NEW · OPEN</td><td>Start a new project, or open a saved one.</td></tr>
+        <tr><td>SAVE · SAVE AS</td><td>Save to your computer (Save As asks for a new name).</td></tr>
+        <tr><td>IMPORT</td><td>Brings in a STEP file as a new body.</td></tr>
+        <tr><td>CLOUD</td><td>Save to / open from your class account. AUTO = autosave.</td></tr>
+      </table>
+    </div>
+  </div>
+  <div class="foot"><span>RETRO CAD · Student Guide</span><span>Tools</span><span>6</span></div>
+</section>
+
+<!-- ───────────────────────── 7 · GLOSSARY ───────────────────────── -->
+<section class="page">
+  <h2>GLOSSARY A–Z</h2>
+  <div class="gloss">
+    <p><b>Angle tag</b> — purple box showing the angle of the line you're drawing. <span class="pg">p5</span></p>
+    <p><b>Apply ✓</b> — the button that makes a feature once its options are set. <span class="pg">p4</span></p>
+    <p><b>Axes</b> — the two light-blue lines through the origin. <span class="pg">p5</span></p>
+    <p><b>Body</b> — one solid part of your model.</p>
+    <p><b>Bolt</b> — the helper robot who points at the next thing to click. Turn him on or off with HELPER. <span class="pg">p2</span></p>
+    <p><b>Canvas</b> — the 3D space your model lives in. <span class="pg">p2</span></p>
+    <p><b>Closed shape</b> — an outline with no gaps, shown filled yellow. Only closed shapes become solid. <span class="pg">p5</span></p>
+    <p><b>Construction line (CONST)</b> — a dashed guide line that never becomes solid. <span class="pg">p3</span></p>
+    <p><b>CTR</b> — snap marker for the centre of a circle or arc. <span class="pg">p5</span></p>
+    <p><b>Current step</b> — the step you're on, filled in colour on a steps bar. <span class="pg">p4</span></p>
+    <p><b>Done step ✓</b> — a finished step. Click it to go back. <span class="pg">p4</span></p>
+    <p><b>Drawing aids</b> — markers that help you click in exactly the right place. <span class="pg">p5</span></p>
+    <p><b>Drawing tools</b> — the tools down the left side while you sketch. <span class="pg">p3</span></p>
+    <p><b>Drawing tool steps bar</b> — the second bar, for the drawing tool you're using. <span class="pg">p4</span></p>
+    <p><b>DXF</b> — a flat drawing file, used for laser cutting.</p>
+    <p><b>Edit tools</b> — Trim, Delete, Extend, Corner, Join. <span class="pg">p3</span></p>
+    <p><b>END</b> — snap marker for the end of a line. Click it to connect lines. <span class="pg">p5</span></p>
+    <p><b>Esc</b> — cancels the tool you're using.</p>
+    <p><b>Feature</b> — one step in building your model (an extrude, a cut, a fillet…).</p>
+    <p><b>Feature steps bar</b> — the bar across the top showing the feature tool's steps. <span class="pg">p4</span></p>
+    <p><b>Feature tools</b> — the tools down the left side that build your model. <span class="pg">p2</span></p>
+    <p><b>Feature tree</b> — the list of your features, in order, on the right. <span class="pg">p2</span></p>
+    <p><b>File bar</b> — the bar along the bottom: undo, save, open… <span class="pg">p2</span></p>
+    <p><b>Finish sketch ✓</b> — ends the sketch and moves to the next step. <span class="pg">p3</span></p>
+    <p><b>FIRM</b> — a normal line that becomes part of the solid. <span class="pg">p3</span></p>
+    <p><b>Grid / SNAP</b> — the dots on the sketch; SNAP makes clicks jump to them. <span class="pg">p3</span></p>
+    <p><b>Guide line</b> — orange dashed line that lines your point up with another point. Shift locks it. <span class="pg">p5</span></p>
+    <p><b>Hint line</b> — the sentence under a steps bar telling you what to do. <span class="pg">p4</span></p>
+    <p><b>HORIZ / VERT</b> — the line has snapped flat / straight up. <span class="pg">p5</span></p>
+    <p><b>Length tag</b> — blue box showing the length of the line you're drawing. Type to set it. <span class="pg">p5</span></p>
+    <p><b>MID</b> — snap marker for the middle of a line. <span class="pg">p5</span></p>
+    <p><b>Modes</b> — picture buttons for the different ways a drawing tool works. <span class="pg">p4</span></p>
+    <p><b>Modify tools</b> — Move, Rotate, Scale, Mirror, Centre. <span class="pg">p3</span></p>
+    <p><b>Monkey bar</b> — the top bar: the things that take your model into the real world (measure, export, colour, view). <span class="pg">p2</span></p>
+    <p><b>ON</b> — snap marker for any point on a line. <span class="pg">p5</span></p>
+    <p><b>Origin</b> — the blue dot at (0, 0), where the axes cross. <span class="pg">p3</span></p>
+    <p><b>PERP</b> — snap marker: the line will be at 90° to another line. <span class="pg">p5</span></p>
+    <p><b>Plane badge</b> — shows which sketch plane you're drawing on. <span class="pg">p3</span></p>
+    <p><b>Profile</b> — the closed outline you draw that becomes solid.</p>
+    <p><b>Red rings</b> — a problem spot: an open end, or a shape crossing itself. <span class="pg">p5</span></p>
+    <p><b>Reframe</b> — snaps the sketch back to a flat, fitted view (F). <span class="pg">p3</span></p>
+    <p><b>SIMPLE / COMPLEX</b> — starter tools only, or every tool. <span class="pg">p1</span></p>
+    <p><b>Sketch</b> — a flat drawing on a plane or face, used to make a feature.</p>
+    <p><b>Sketch canvas</b> — the flat sheet you draw on. <span class="pg">p3</span></p>
+    <p><b>Sketch planes</b> — XY, XZ and YZ: the three flat planes you can start drawing on. <span class="pg">p2</span></p>
+    <p><b>Snap</b> — when the mouse jumps to an exact spot (an end, middle, centre…). <span class="pg">p5</span></p>
+    <p><b>STEP</b> — a 3D file other CAD programs can open.</p>
+    <p><b>STL</b> — a 3D file for 3D printing.</p>
+    <p><b>Step options</b> — the buttons and boxes for the current step. <span class="pg">p4</span></p>
+    <p><b>TAN</b> — snap marker: the line will just touch the curve. <span class="pg">p5</span></p>
+    <p><b>View cube</b> — the cube top right; click a face to look from that side. <span class="pg">p2</span></p>
+  </div>
+  <div class="foot"><span>RETRO CAD · Student Guide</span><span>Glossary</span><span>7</span></div>
+</section>
+
+<script>/* only-page: manual.html#p3 shows just page 3 (for previews) */
+const m=location.hash.match(/^#p(\d)$/);if(m){document.querySelectorAll(".page").forEach((p,i)=>{if(i!==m[1]-1)p.style.display="none";else p.style.margin="0"});document.body.style.background="#fff"}</script>
+</body>
+</html>

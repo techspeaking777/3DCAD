@@ -26,3 +26,6 @@ dist-ssr
 
 # Student projects for the replay harness (App3D ?replay) — never committed
 replay-projects/
+
+# Manual screenshots (raw shots can show a login email; the PDF hides it)
+docs/manual/img/

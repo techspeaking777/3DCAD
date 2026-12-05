@@ -2250,11 +2250,13 @@ const App3D = forwardRef(function App3D(props, ref) {
     else if (id==='movecopy3d') activateMoveCopy3DTool()
   }
 
+  // Opens in Simple unless this browser chose Complex. A new key (`…v2`) so
+  // everyone starts in Simple once; the old `cad3d.simpleMode` is ignored.
   const [simpleMode, setSimpleMode] = useState(() => {
-    try { return localStorage.getItem('cad3d.simpleMode') === '1' } catch { return false }
+    try { return localStorage.getItem('cad3d.simpleModeV2') !== '0' } catch { return true }
   })
   useEffect(() => {
-    try { localStorage.setItem('cad3d.simpleMode', simpleMode ? '1' : '0') } catch {}
+    try { localStorage.setItem('cad3d.simpleModeV2', simpleMode ? '1' : '0'); localStorage.removeItem('cad3d.simpleMode') } catch {}
   }, [simpleMode])
   // Sketch-only tools' toolbar buttons only render while sketchMode is true,
   // but `tool` itself isn't reset just because sketchMode ends (most exit

@@ -31,7 +31,7 @@ class CadEngine {
 
       this._worker.onmessage = (e) => {
         const { type, id, faces, edges, stlBlob, stepBlob, dxfData, orthoViews, soften, softenEdges, filletEdges, filletMax, snapshots, restored, health, diagnostics, cleared, relocated, centers, faceKind, message } = e.data
-        const { chain, filletPartial, joinFlawed } = e.data
+        const { chain, filletPartial, joinFlawed, stepTexts } = e.data
 
         if (type === 'ready') {
           this._ready = true
@@ -59,6 +59,7 @@ class CadEngine {
           pending.resolve(
             stlBlob ? { stlBlob } :
             stepBlob ? { stepBlob } :
+            stepTexts ? { stepTexts } :
             dxfData ? { dxfData } :
             orthoViews ? { orthoViews } :
             softenEdges ? { softenEdges } :
@@ -264,6 +265,11 @@ class CadEngine {
    */
   async importStep(params) {
     return this._send('importStep', params)
+  }
+
+  /** {items:[{data}]} (saved body snapshots) → {stepTexts} — imports a .trc project's bodies. */
+  async snapshotsToStep(params) {
+    return this._send('snapshotsToStep', params)
   }
 
   /**

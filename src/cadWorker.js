@@ -1793,6 +1793,23 @@ self.onmessage = async function(e) {
       return
     }
 
+    // Import a Retro CAD project: each saved body snapshot → STEP text, so the
+    // app adds it through the ordinary STEP import. Nothing is stored here.
+    if (type==='snapshotsToStep') {
+      const stepTexts = []
+      for (const { data } of params.items) {
+        const shape = deserializeShape(await gunzipFromBase64(data))
+        try {
+          if (!shape || shape.isNull) throw new Error('empty shape')
+          stepTexts.push(await shape.blobSTEP().text())
+        } finally {
+          try { shape?.delete() } catch { /* freed */ }
+        }
+      }
+      self.postMessage({ type:'result', id, stepTexts })
+      return
+    }
+
     if (type==='exportSTL' || type==='exportSTEP') {
       // Shared by both export formats — see gatherAndFuseExportSolids below.
       // Deliberately NOT using replicad's makeCompound (which would keep

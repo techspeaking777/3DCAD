@@ -3908,22 +3908,55 @@ const App3D = forwardRef(function App3D(props, ref) {
   // that's what keeps it flowing through baseFeatureForSolid and every
   // other "is this a real body" filter with no special-casing.
   async function handleImportStepFile(file) {
+    if (/\.trc$/i.test(file.name)) return handleImportProjectFile(file)
     const stepText = await file.text()
-    const solidId = Date.now()
-    const name = file.name.replace(/\.(step|stp)$/i, '')
-    const color = extrudeColor
     feat3d.commit(features)
     try {
-      const meshData = await cadEngine.importStep({ solidId, stepText })
-      const group = replicadMeshToThree(meshData, color, solidId)
-      setSolids(prev => [...prev, { id: solidId, group, operation:'import', stepText, color }])
-      setFeatures(prev => [...prev, {
-        id: `import-${solidId}`, type:'extrude', operation:'import',
-        name, solidId, color, stepText,
-      }])
+      await addImportedBody(stepText, file.name.replace(/\.(step|stp)$/i, ''), extrudeColor, Date.now())
     } catch (err) {
       setCadError('Import failed: ' + (err.message || String(err)))
       setTimeout(() => setCadError(null), 6000)
+    }
+  }
+  async function addImportedBody(stepText, name, color, solidId) {
+    const meshData = await cadEngine.importStep({ solidId, stepText })
+    const group = replicadMeshToThree(meshData, color, solidId)
+    setSolids(prev => [...prev, { id: solidId, group, operation:'import', stepText, color }])
+    setFeatures(prev => [...prev, {
+      id: `import-${solidId}`, type:'extrude', operation:'import',
+      name, solidId, color, stepText,
+    }])
+  }
+  // Import another Retro CAD project: its visible bodies come in as STEP
+  // bodies (fixed shapes, no feature tree), made from the finished-body
+  // snapshots the file was saved with.
+  async function handleImportProjectFile(file) {
+    const fail = msg => { setCadError(msg); setTimeout(() => setCadError(null), 8000) }
+    let data
+    try { data = JSON.parse(await file.text()) } catch { return fail('Import failed: that file isn\'t a Retro CAD project.') }
+    let parsed
+    try { parsed = parseProjectData(data) } catch { return fail('Import failed: that file isn\'t a Retro CAD project.') }
+    // Same "top-level body" rule as collectShapeSnapshots; hidden bodies stay behind.
+    const bodyFeats = data.features.filter(f => f.solidId != null && !['sketch', 'fillet', 'shell', 'smooth', 'pattern'].includes(f.type)
+      && f.operation !== 'cutout' && !f.joinedInto && !f.hidden)
+    const bodyIds = [...new Set(bodyFeats.map(f => f.solidId))]
+    if (!bodyIds.length) return fail('Import failed: that project has no bodies to import.')
+    const snapById = new Map((parsed.snapshots || []).map(s => [s.solidId, s.data]))
+    if (!bodyIds.every(id => snapById.has(id))) {
+      return fail('Import failed: open that project and save it once, then import it again.')
+    }
+    const baseName = file.name.replace(/\.trc$/i, '')
+    feat3d.commit(features)
+    try {
+      const { stepTexts } = await cadEngine.snapshotsToStep({ items: bodyIds.map(id => ({ data: snapById.get(id) })) })
+      const firstId = Date.now()
+      for (let i = 0; i < bodyIds.length; i++) {
+        const feat = bodyFeats.find(f => f.solidId === bodyIds[i])
+        const name = bodyIds.length === 1 ? baseName : `${baseName} ${i + 1}`
+        await addImportedBody(stepTexts[i], name, feat?.color || extrudeColor, firstId + i)
+      }
+    } catch (err) {
+      fail('Import failed: ' + (err.message || String(err)))
     }
   }
 
@@ -17290,7 +17323,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                 <span style={{fontSize:8,fontFamily:'monospace',letterSpacing:'0.05em',color:'#888'}}>OPEN</span>
               </button>
               <button onClick={()=>importStepFileRef.current.click()}
-                title="Import STEP — adds the file as a new solid body, reposition it with Move/Copy afterward"
+                title="Import a STEP file or another Retro CAD project (.trc) — its bodies are added as new bodies; position them with Move/Copy"
                 style={{...btnBase,flexDirection:'column',gap:2,background:'transparent',border:'none'}}>
                 <svg width="22" height="22" viewBox="0 0 22 22" fill="none">
                   <path d="M11 2l8 4.5v9L11 20l-8-4.5v-9L11 2z" stroke="#aaa" strokeWidth="1.5" strokeLinejoin="round"/>
@@ -17586,7 +17619,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           await handleOpenProject(file)
         }}
       />
-      <input ref={importStepFileRef} type="file" accept=".step,.stp" style={{display:'none'}}
+      <input ref={importStepFileRef} type="file" accept=".step,.stp,.trc" style={{display:'none'}}
         onChange={async e=>{
           const file=e.target.files[0];e.target.value=''
           if (!file) return

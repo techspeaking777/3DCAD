@@ -277,11 +277,16 @@ function cutWithFuzzy(a, b, fuzzy) {
   // piece keeps it. The no-op failure above always comes back at least as big
   // as the target (target + leftover tool); a real cut always removes volume.
   // So several pieces are only refused when nothing was actually removed.
+  // A body that was already several solids (an imported STEP assembly) keeps
+  // that many when the tool misses it — fine, as long as no extra piece (the
+  // leftover tool) came back.
   let removedSomething = false
   if (solidCount !== 1) {
     try {
       const vA = ocVolume(a.wrapped)
-      removedSomething = ocVolume(result.wrapped) < vA - Math.max(1e-6 * vA, 1e-3)
+      const vR = ocVolume(result.wrapped)
+      removedSomething = vR < vA - Math.max(1e-6 * vA, 1e-3)
+        || (solidCount <= [...a._iterTopo('solid')].length && vR <= vA + Math.max(1e-6 * vA, 1e-3))
     } catch { /* keep the refusal */ }
   }
   if (solidCount !== 1 && !removedSomething) {

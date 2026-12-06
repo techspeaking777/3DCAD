@@ -60,17 +60,36 @@ const FUSE_FUZZY_TOL = 0.05
 // touching) faces still merge into one Solid instead of silently degrading to
 // a Compound of two disjoint bodies — see FUSE_FUZZY_TOL above.
 const fuseTolerant = timed('join (fuse)', fuseTolerantUntimed)
+// OCC's SimplifyResult can throw on a good fuzzy fuse (e.g. a boss sitting on
+// a face, its hole lined up with a hole in that face), so a throw retries
+// without it, then exactly. Joins that worked before never reach the retries.
 function fuseTolerantUntimed(a, b) {
+  try {
+    return fuseOnce(a, b, FUSE_FUZZY_TOL, true)
+  } catch (err) {
+    for (const [fuzzy, simplify, label] of [[FUSE_FUZZY_TOL, false, 'no simplify'], [0, true, 'exact']]) {
+      try {
+        const result = fuseOnce(a, b, fuzzy, simplify)
+        diag('fuse retried', label)
+        return result
+      } catch { /* try the next setting */ }
+    }
+    throw err
+  }
+}
+function fuseOnce(a, b, fuzzy, simplify) {
   const [r, gc] = localGC()
-  const oc = getOC()
-  const progress = r(new oc.Message_ProgressRange_1())
-  const op = r(new oc.BRepAlgoAPI_Fuse_3(a.wrapped, b.wrapped, progress))
-  op.SetFuzzyValue(FUSE_FUZZY_TOL)
-  op.Build(progress)
-  op.SimplifyResult(true, true, 1e-3)
-  const result = cast(op.Shape())
-  gc()
-  return result
+  try {
+    const oc = getOC()
+    const progress = r(new oc.Message_ProgressRange_1())
+    const op = r(new oc.BRepAlgoAPI_Fuse_3(a.wrapped, b.wrapped, progress))
+    if (fuzzy) op.SetFuzzyValue(fuzzy)
+    op.Build(progress)
+    if (simplify) op.SimplifyResult(true, true, 1e-3)
+    return cast(op.Shape())
+  } finally {
+    gc()
+  }
 }
 
 // Shared by exportSTL/exportSTEP: each entry in `solidsParams` is one

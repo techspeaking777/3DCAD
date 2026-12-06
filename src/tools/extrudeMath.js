@@ -19,6 +19,36 @@ import { sampleSpline } from './splineMath.js'
 
 const CLOSE_TOL = 4   // world units — endpoints within this distance are "connected"
 
+// Joins segment ends into shared nodes (within CLOSE_TOL). Near a short LINE
+// (under 3 × CLOSE_TOL) ends join only within a third of its length, or its
+// two ends would merge and it would vanish (a 1 mm slot end in a ring cut, a
+// 1 mm thin rectangle). Lines under 0.5 px are debris and change nothing.
+function joinSegmentEnds(segs) {
+  const ends = segs.flatMap(s => [s.p1, s.p2])
+  const endTol = ends.map(() => CLOSE_TOL)
+  for (const s of segs) {
+    if (s.kind !== 'line') continue
+    const len = Math.hypot(s.p2.x - s.p1.x, s.p2.y - s.p1.y)
+    if (len < 0.5 || len >= 3 * CLOSE_TOL) continue
+    for (let k = 0; k < ends.length; k++) {
+      const p = ends[k]
+      if (Math.hypot(p.x - s.p1.x, p.y - s.p1.y) < CLOSE_TOL || Math.hypot(p.x - s.p2.x, p.y - s.p2.y) < CLOSE_TOL) endTol[k] = Math.min(endTol[k], len / 3)
+    }
+  }
+  const nodes = [], nodeTol = [], segNodes = []
+  const findOrAdd = k => {
+    const pt = ends[k]
+    for (let i = 0; i < nodes.length; i++) {
+      const t = Math.min(endTol[k], nodeTol[i])
+      if (Math.hypot(nodes[i].x - pt.x, nodes[i].y - pt.y) < t) { nodeTol[i] = t; return i }
+    }
+    nodes.push({ x: pt.x, y: pt.y }); nodeTol.push(endTol[k])
+    return nodes.length - 1
+  }
+  segs.forEach((_, i) => segNodes.push([findOrAdd(2 * i), findOrAdd(2 * i + 1)]))
+  return { nodes, segNodes }
+}
+
 // A POLYLINE spline (Trim output, DXF import) has no Catmull-Rom control points,
 // so its solid used to be its points joined by straight lines — dozens of thin
 // flat faces (seam lines, hard to fillet). Its smooth stretches are now sent as
@@ -144,23 +174,8 @@ export function detectProfiles(lines, arcs, planeId, circles=[], splines=[]) {
     segs.push({ p1:{x:p1.x,y:p1.y}, p2:{x:p2.x,y:p2.y}, kind:'spline', ref:sp })
   })
 
-  // Union-find: merge endpoints that are within CLOSE_TOL of each other
-  const nodes = []    // [{x,y}]
-  const segNodes = [] // [[n1idx, n2idx], ...]
-
-  function findOrAdd(pt) {
-    for (let i = 0; i < nodes.length; i++) {
-      if (Math.hypot(nodes[i].x-pt.x, nodes[i].y-pt.y) < CLOSE_TOL) return i
-    }
-    nodes.push({...pt})
-    return nodes.length - 1
-  }
-
-  segs.forEach(seg => {
-    const i1 = findOrAdd(seg.p1)
-    const i2 = findOrAdd(seg.p2)
-    segNodes.push([i1, i2])
-  })
+  // Merge endpoints that are within CLOSE_TOL of each other
+  const { nodes, segNodes } = joinSegmentEnds(segs)
 
   // Build adjacency: node → [segIdx, ...]
   const adj = Array.from({length:nodes.length}, ()=>[])
@@ -515,20 +530,7 @@ export function detectPath(lines, arcs, planeId, circles=[], splines=[]) {
     segs.push({ p1:{x:p1.x,y:p1.y}, p2:{x:p2.x,y:p2.y}, kind:'spline', ref:sp })
   })
 
-  const nodes = []
-  const segNodes = []
-  function findOrAdd(pt) {
-    for (let i = 0; i < nodes.length; i++) {
-      if (Math.hypot(nodes[i].x-pt.x, nodes[i].y-pt.y) < CLOSE_TOL) return i
-    }
-    nodes.push({...pt})
-    return nodes.length - 1
-  }
-  segs.forEach(seg => {
-    const i1 = findOrAdd(seg.p1)
-    const i2 = findOrAdd(seg.p2)
-    segNodes.push([i1, i2])
-  })
+  const { nodes, segNodes } = joinSegmentEnds(segs)
 
   const adj = Array.from({length:nodes.length}, ()=>[])
   segNodes.forEach(([n1,n2], si) => { adj[n1].push(si); adj[n2].push(si) })

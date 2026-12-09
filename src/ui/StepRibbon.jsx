@@ -2,7 +2,7 @@
 // 3D tab (App3D: the feature ribbon + the compact sketch-tool row under it)
 // and the Drawing tab (App: its tool row). Moved out of App3D.jsx 2026-11-20.
 import { Fragment, useState, useRef, useEffect } from 'react'
-import { publishRibbon, clearRibbon } from './helperBus.js'
+import { publishRibbon, clearRibbon, publishToolRibbon, clearToolRibbon } from './helperBus.js'
 
 // Longer descriptions shown when hovering a step in the ribbon (SmartStepBar),
 // looked up by the step's label (lower-case). A step can carry its own `tip`
@@ -66,10 +66,13 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
   // The main ribbon tells the Bolt helper what is going on (helperBus).
   const curLabel = steps.find(s => s.id === currentStep)?.label ?? null
   const hintText = typeof hint === 'string' ? hint : null
+  // The compact (Drawing tool) row publishes on its own channel.
   useEffect(() => {
     const el = barRef.current
-    if (compact || !op || !el) return
-    publishRibbon({ op: String(op), step: currentStep, stepLabel: curLabel, hint: hintText, color, el })
+    if (!op || !el) return
+    const s = { op: String(op), step: currentStep, stepLabel: curLabel, hint: hintText, color, el }
+    if (compact) { publishToolRibbon(s); return () => clearToolRibbon(el) }
+    publishRibbon(s)
     return () => clearRibbon(el)
   }, [compact, op, currentStep, curLabel, hintText, color])
   if (!op) return null
@@ -118,7 +121,7 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
             <Fragment key={step.id}>
             <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexShrink: 0 }}
               onMouseEnter={() => setHoverStep(step.id)} onMouseLeave={() => setHoverStep(h => h === step.id ? null : h)}>
-              <div style={shapeStyle} onClick={state === 'done' ? () => onStepBack?.(step.id) : undefined}>
+              <div style={shapeStyle} data-help={state === 'current' ? 'current' : undefined} onClick={state === 'done' ? () => onStepBack?.(step.id) : undefined}>
                 {state === 'done' ? <span style={{ fontSize: 13, fontWeight: 'bold' }}>✓</span>
                   : <>{step.id}&nbsp;{String(step.label).toUpperCase()}</>}
               </div>

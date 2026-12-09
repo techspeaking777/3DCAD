@@ -3,7 +3,7 @@
 // what to use next (Extrude / Cutout so far), and jumps when a feature is made.
 // Rendered inside the viewport container; never takes clicks except his ✕.
 import { Component, useEffect, useRef, useState } from 'react'
-import { subscribeRibbon } from './helperBus.js'
+import { subscribeRibbon, subscribeToolRibbon } from './helperBus.js'
 
 // ── sprites (16 × 20 pixel maps) ─────────────────────────────────────────────
 const PAL = { Y:'#FFC107', y:'#C79100', K:'#1b1b2b', G:'#9aa4b2', g:'#5c6675', C:'#4dd0e1',
@@ -56,22 +56,58 @@ const NEEDS_BODY = ['cutout', 'revolve cut', 'loft cutout', 'sweep cut', 'spring
 const PLANE_PICK = h => /^click\b/i.test(h) && /\bplane\b/i.test(h)
 const MODEL_PICK = h => /^click\b/i.test(h) && /\b(bod(y|ies)|faces?|edges?|holes?|arrow|ring|vertex|point)\b/i.test(h)
 
-// Returns {x, y, pose, flip} in container px. `info` = {hasAxis, hasSketch}.
-function placeFor(rib, box, viewport, info) {
+// Inside a sketch Bolt picks ONE thing at a time: a problem ring first, then
+// the drawing tool in use (its Drawing tool steps bar hint), then Finish (the
+// Feature steps bar, handled by the normal rules below). Returns
+// 'problem' | 'tool' | null.
+// `last` = what the student did last: 'tool' (picked a drawing tool) or
+// 'shape' (the sketch changed). Closed shape + just drew → Finish-or-another-tool;
+// closed shape + just picked a tool → help with that tool.
+function sketchFocus(toolRib, rib, info, last) {
+  if (!info?.sketching) return null
+  if (info.problem) return 'problem'
+  if (!toolRib) return null
+  const busy = toolRib.step > 1
+  const op = rib?.op?.toLowerCase() || ''
+  // Revolve / Spring with no axis yet: the axis advice matters more than a tool hint.
+  if (!busy && AXIS_TOOLS.includes(op) && rib?.step === 2 && !info.hasAxis && info.hasSketch) return null
+  if (!busy && info.closed && last !== 'tool') return null   // shape done → press Finish (or pick a tool)
+  return 'tool'
+}
+const PROBLEM_LINES = {
+  cross: 'Your outline crosses itself here — move or Trim a line so it doesn\'t, then press Finish.',
+  open: 'This end doesn\'t join up — join it to another line end, or Trim the bit that sticks out.',
+}
+
+// Returns {x, y, pose, flip} in container px. `info` = {hasAxis, hasSketch, closed, problem, problemPt}.
+function placeFor(rib, box, viewport, info, toolRib, last) {
   const W = box.width, H = box.height
   const home = { x: 14, y: H - SH - 14, pose: 'idle' }
-  if (!rib) return home
-  const op = rib.op.toLowerCase()
-  const hint = rib.hint || ''
-  const below = sel => {
-    const el = typeof sel === 'string' ? rib.el?.querySelector(sel) : sel; if (!el) return null
+  const below = (sel, root = rib?.el) => {
+    const el = typeof sel === 'string' ? root?.querySelector(sel) : sel; if (!el) return null
     const r = el.getBoundingClientRect()
     const cx = r.left + r.width / 2 - box.left
     // Stand under BOTH ribbons (the sketch-tool row sits under the main one).
     let bottom = r.bottom
-    rib.el.parentElement?.querySelectorAll('[data-step-ribbon]').forEach(b => { bottom = Math.max(bottom, b.getBoundingClientRect().bottom) })
+    el.closest('[data-step-ribbon]')?.parentElement?.querySelectorAll('[data-step-ribbon]').forEach(b => { bottom = Math.max(bottom, b.getBoundingClientRect().bottom) })
     return { x: cx - 14.5 * PX, y: bottom - box.top + 10, pose: 'up' }
   }
+  const focus = sketchFocus(toolRib, rib, info, last)
+  if (focus === 'problem') {
+    const p = info.problemPt?.()
+    if (p) return p.x - SW - 30 > 6
+      ? { x: p.x - SW - 30, y: p.y - SH / 2, pose: 'side' }
+      : { x: p.x + 30, y: p.y - SH / 2, pose: 'side', flip: true }
+  }
+  if (focus === 'tool') {
+    const wantsField = /\b(type|box|size|radius|distance|height|width)\b/i.test(toolRib.hint || '')
+    // A field with a typing box (not the picture mode buttons, which are fields too).
+    const box = wantsField && [...toolRib.el.querySelectorAll('[data-help="field"]')].find(f => f.querySelector('input'))
+    return (box && below(box)) || below('[data-help="current"]', toolRib.el) || home
+  }
+  if (!rib) return home
+  const op = rib.op.toLowerCase()
+  const hint = rib.hint || ''
   // Point at the model: beside it if there is room, else under it.
   const atModel = () => {
     const bb = viewport?.visibleBodiesScreenBox?.()
@@ -167,14 +203,36 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
   const [walking, setWalking] = useState(false)
   const [yay, setYay] = useState(false)
   const lastCount = useRef(featureCount)
+  const [toolRib, setToolRib] = useState(null)
 
-  // Follow the main ribbon of THIS tab only (the Drawing tab publishes too).
+  // Follow the ribbons of THIS tab only (the Drawing tab publishes too).
   useEffect(() => subscribeRibbon(s => {
     const host = wrapRef.current?.parentElement
     const mine = s && host && host.contains(s.el) ? s : null
     if (mine) lastOpRef.current = mine.op.toLowerCase()
     setRib(mine)
   }), [])
+  useEffect(() => subscribeToolRibbon(s => {
+    const host = wrapRef.current?.parentElement
+    setToolRib(s && host && host.contains(s.el) ? s : null)
+  }), [])
+  const toolRibRef = useRef(toolRib)
+  toolRibRef.current = toolRib
+
+  // What the student did last inside the sketch: picked a tool, or changed the shape.
+  const [last, setLast] = useState(null)
+  const lastRef = useRef(last)
+  lastRef.current = last
+  const sketching = !!info?.sketching
+  const toolOp = sketching ? toolRib?.op : null
+  useEffect(() => { setLast(null) }, [sketching])
+  useEffect(() => { if (toolOp) setLast('tool') }, [toolOp])
+  const sketchRev = info?.sketchRev
+  const firstRev = useRef(true)
+  useEffect(() => {
+    if (firstRev.current) { firstRev.current = false; return }
+    setLast('shape')
+  }, [sketchRev])
 
   // Jump for joy when a feature is added.
   useEffect(() => {
@@ -194,7 +252,7 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
     const tick = () => {
       const host = wrapRef.current?.parentElement; if (!host) return
       const box = host.getBoundingClientRect()
-      const p = placeFor(rib, box, viewportRef?.current, infoRef.current)
+      const p = placeFor(rib, box, viewportRef?.current, infoRef.current, toolRibRef.current, lastRef.current)
       p.x = Math.max(6, Math.min(box.width - SW - 6, p.x))
       p.y = Math.max(6, Math.min(box.height - SH - 6, p.y))
       p.right = (p.pose === 'side' && !p.flip) || p.x > box.width - 300   // bubble on the far side from what he points at
@@ -222,6 +280,11 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
   const urls = sprites()
   const pose = yay ? 'yay' : walking ? (frame ? 'walk' : 'idle') : (spot?.pose || 'idle')
   let text = rib ? (boltLine(rib, !!viewportRef?.current?.visibleBodiesScreenBox?.(), info) || rib.hint || (rib.stepLabel ? `${rib.stepLabel}.` : null)) : null
+  const focus = sketchFocus(toolRib, rib, info, last)
+  if (focus === 'problem') text = PROBLEM_LINES[info.problem] || text
+  else if (focus === 'tool') text = toolRib.hint || (toolRib.stepLabel ? `${toolRib.op}: ${toolRib.stepLabel}.` : text)
+  else if (info?.sketching && info.closed && rib && !/\bcross(es|ing)\b/i.test(rib.hint || '')
+    && !(isLoft(rib.op.toLowerCase())) && rib.el?.querySelector('[data-help="commit"]')) text = 'Shape\'s closed! Press ✓ Finish sketch, or pick another drawing tool to add more.'
   if (yay) text = CHEERS[lastOpRef.current] || 'Nice one!'
   else if (!rib && featureCount === 0) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
   const color = rib?.color || '#FFC107'

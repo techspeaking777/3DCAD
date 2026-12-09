@@ -4850,6 +4850,17 @@ const App3D = forwardRef(function App3D(props, ref) {
   // (set by handleFinishSketch's showNoProfile), cleared when the sketch changes.
   const [sketchOpenPts, setSketchOpenPts] = useState([])
   useEffect(() => { setSketchCrossPt(null); setSketchOpenPts([]) }, [lines, arcs, splines, circles, sketchMode])
+  // Bolt: does the sketch already hold a closed shape? (He then says press Finish.)
+  // A new object whenever the sketch changes, so Bolt can tell "you just drew something".
+  const helperSketch = useMemo(() => {
+    if (!sketchMode || !helperOn) return { closed: false }
+    const plane = activePlane
+    const planeId = plane && typeof plane === 'object' && plane.worldToSketch ? 'face' : (typeof plane === 'string' ? plane : 'XY')
+    try {
+      return { closed: detectProfiles(lines.filter(l => !l.ghostRef), arcs.filter(a => !a.ghostRef), planeId,
+        circles.filter(c => !c.ghostRef), splines.filter(s => !s.ghostRef)).length > 0 }
+    } catch { return { closed: false } }
+  }, [sketchMode, helperOn, activePlane, lines, arcs, circles, splines])
 
   // ── OVERLAY DRAW ──
   // Geometry lives in Three.js (Viewport3D). Tool overlays (snap indicators,
@@ -16502,6 +16513,16 @@ const App3D = forwardRef(function App3D(props, ref) {
               sketching: sketchMode,
               hasAxis: sketchMode && lines.some(l => l.style === 'axis' && !l.ghostRef),
               hasSketch: sketchMode && (lines.some(l => l.style !== 'axis' && !l.ghostRef) || circles.some(c => !c.ghostRef) || arcs.some(a => !a.ghostRef) || splines.some(s => !s.ghostRef)),
+              closed: helperSketch.closed,
+              sketchRev: helperSketch,
+              problem: sketchMode ? (sketchCrossPt ? 'cross' : sketchOpenPts.length ? 'open' : null) : null,
+              problemPt: () => {
+                const pt = sketchCrossPt || sketchOpenPts[0]
+                const plane = activePlaneRef.current
+                if (!pt || !plane) return null
+                const isFace = typeof plane === 'object' && plane.worldToSketch
+                return viewport3dRef.current?.sketchToScreen?.(pt.x, pt.y, isFace ? 'face' : plane, isFace ? plane : null) || null
+              },
             }}/>}
           {/* ViewCube — click a face to jump to that view. Hidden while
               sketching, where the camera is locked to the sketch plane. */}

@@ -12,10 +12,11 @@ import { useState } from 'react'
 //   2+ classes — an explicit picker, defaulting to "Personal" rather than
 //               guessing which class is intended.
 //
-// Optional `heading` / `fixedNote` (used when a teacher saves a feedback copy
-// into a student's folder): the class UI is replaced by that fixed note, and
-// the destination class is decided server-side.
-export default function CloudSavePanel({ classes, defaultName='Untitled project', heading='☁ Save to My Account', fixedNote=null, onSave, onClose }) {
+// Optional `heading` / `fixedNote` (used when a teacher saves over a student's
+// drawing): the class UI is replaced by that fixed note, and the destination is
+// decided server-side. `hideName` drops the name box (the drawing keeps its name)
+// and `saveLabel` renames the confirm button.
+export default function CloudSavePanel({ classes, defaultName='Untitled project', heading='☁ Save to My Account', fixedNote=null, hideName=false, saveLabel='Save', onSave, onClose }) {
   const [name, setName] = useState(defaultName)
   const [selectedClassId, setSelectedClassId] = useState('')     // only meaningful when classes.length >= 2 — '' = personal
 
@@ -48,16 +49,20 @@ export default function CloudSavePanel({ classes, defaultName='Untitled project'
           <button onClick={onClose} style={{background:'none',border:'none',color:'#888',fontSize:18,cursor:'pointer'}}>✕</button>
         </div>
 
-        <label style={s.label}>Project name</label>
-        <div style={s.row}>
-          <input
-            style={s.input}
-            value={name}
-            autoFocus
-            onChange={e=>setName(e.target.value)}
-            onKeyDown={e=>{ if(e.key==='Enter') submit(); if(e.key==='Escape') onClose() }}
-          />
-        </div>
+        {!hideName && (
+          <>
+            <label style={s.label}>Project name</label>
+            <div style={s.row}>
+              <input
+                style={s.input}
+                value={name}
+                autoFocus
+                onChange={e=>setName(e.target.value)}
+                onKeyDown={e=>{ if(e.key==='Enter') submit(); if(e.key==='Escape') onClose() }}
+              />
+            </div>
+          </>
+        )}
 
         {fixedNote && <p style={s.note}>{fixedNote}</p>}
 
@@ -85,7 +90,7 @@ export default function CloudSavePanel({ classes, defaultName='Untitled project'
 
         <div style={{display:'flex',justifyContent:'flex-end',gap:8}}>
           <button style={s.btnGrey} onClick={onClose}>Cancel</button>
-          <button style={s.btn} onClick={submit}>Save</button>
+          <button style={s.btn} onClick={submit}>{saveLabel}</button>
         </div>
       </div>
     </div>

@@ -177,8 +177,8 @@ export default function AppShell() {
           <span style={{
             fontFamily: 'monospace', fontSize: 12, marginLeft: 14, padding: '3px 10px', borderRadius: 4,
             background: '#3a2a00', border: '1px solid #FF9800', color: '#FFB74D', whiteSpace: 'nowrap',
-          }} title="Your changes are saved as a new copy in the student's folder; their original is never changed.">
-            ✎ Editing a copy of {feedbackStudent}'s work
+          }} title="Saving replaces the student's drawing with your edited version.">
+            ✎ Editing {feedbackStudent}'s drawing — saving replaces it
           </span>
         )}
 

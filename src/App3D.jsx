@@ -26,7 +26,7 @@ import { ShapeModeIcon } from './tools/ShapeModePanels.jsx'
 import { ensureIds, linkTwoPointDim, resolveDim, sameMeasure, dimLabelPoint, applyDimValue, dimClash, dimText, lockedLineIds } from './tools/sketchDims.js'
 import { orthoDimFromPoints } from './tools/dimGeometry.js'
 import { loadJSON, exportDXF, parseDXF, centreDxfResult, saveProjectAs, canPickSaveLocation, exportFaceDXF as writeFaceDXF, saveBlobAs, saveProjectFileAs, loadProjectFile, serializeProject, parseProjectData } from './tools/saveLoad.js'
-import { getAuthState, fetchMyClasses, saveNewCloudProject, updateCloudProject, loadCloudProject, saveFeedbackCopy, updateFeedbackCopy } from './tools/cloudSave.js'
+import { getAuthState, fetchMyClasses, saveNewCloudProject, updateCloudProject, loadCloudProject, updateStudentProject } from './tools/cloudSave.js'
 import { detectProfiles, detectPath, buildSolid, openEnds } from './tools/extrudeMath.js'
 import { cadEngine } from './cadEngine.js'
 import ReplayPanel from './tools/ReplayPanel.jsx'
@@ -2091,18 +2091,21 @@ const App3D = forwardRef(function App3D(props, ref) {
     : err.message
   useEffect(() => { getAuthState().then(s => setCloudLoggedIn(s.loggedIn)) }, [])
 
-  // Feedback mode: a teacher/admin opened a STUDENT's project. Their edits never
-  // overwrite it — the first Save creates a new copy in the student's folder
-  // (saveFeedbackCopy), and later saves/autosaves update only that copy.
-  // { studentId, studentName, sourceId, copyId|null }; null = normal mode.
+  // Feedback mode: a teacher/admin opened a STUDENT's project. Their Save replaces
+  // the student's drawing in place (no copy), after the first Save has been
+  // confirmed in the "Replace drawing" panel — until then nothing is written, and
+  // autosave stays off (cloudProjectIdRef is null), so just looking around or
+  // trying things can never change the student's work. After that first confirmed
+  // save, later saves/autosaves keep updating it, like any saved project.
+  // { studentId, studentName, sourceId }; null = normal mode.
   const feedbackRef = useRef(null)
   const [feedbackStudent, setFeedbackStudent] = useState(null)
   useEffect(() => { props.onFeedbackStudent?.(feedbackStudent) }, [feedbackStudent])
   function setFeedback(fb) { feedbackRef.current = fb; setFeedbackStudent(fb ? fb.studentName : null) }
-  // Single place every cloud re-save goes through, so feedback copies can never
-  // fall into the owner-only PUT.
+  // Single place every cloud re-save goes through, so a teacher's save of a
+  // student's drawing takes the staff route instead of the owner-only PUT.
   const writeCloud = (id, dataObj) => feedbackRef.current
-    ? updateFeedbackCopy(feedbackRef.current.studentId, id, undefined, dataObj)
+    ? updateStudentProject(feedbackRef.current.studentId, id, undefined, dataObj)
     : updateCloudProject(id, undefined, dataObj)
 
   // ── CAD engine (replicad + OpenCascade) ──
@@ -3782,16 +3785,17 @@ const App3D = forwardRef(function App3D(props, ref) {
       const who = await getAuthState()
       const fb = feedbackRef.current
       const saved = fb
-        ? await saveFeedbackCopy(fb.studentId, fb.sourceId, name, withThumbnail(dataObj))
+        ? await updateStudentProject(fb.studentId, fb.sourceId, undefined, withThumbnail(dataObj))
         : await saveNewCloudProject(name, classId, withThumbnail(dataObj))
       cloudProjectIdRef.current = saved.id
       cloudOwnerRef.current = who.loggedIn ? who.email : null
       markSaved('cloud')
-      updateProjectName(name)
-      flashSaved(fb ? `Copy saved to ${fb.studentName}'s folder` : 'Saved to your account')
+      if (!fb) updateProjectName(name)
+      flashSaved(fb ? `Saved over ${fb.studentName}'s drawing` : 'Saved to your account')
     } catch (err) {
       setCadError('Cloud save failed: ' + err.message)
-      setTimeout(() => setCadError(null), 6000)
+      // A "storage is full" message is long and the student needs to read all of it.
+      setTimeout(() => setCadError(null), /storage is full/i.test(err.message) ? 15000 : 6000)
     }
   }
 
@@ -3816,12 +3820,11 @@ const App3D = forwardRef(function App3D(props, ref) {
       await applyLoadedProject(projectData)
       cloudOwnerRef.current = (await getAuthState()).email ?? null
       if (owner_name) {
-        // Someone else's work (teacher viewing a student). If it is itself a
-        // feedback copy this teacher made earlier, keep updating that copy;
-        // otherwise the first Save creates a new one.
-        const mine = data?.feedback?.by && data.feedback.by === (await getAuthState()).id
-        setFeedback({ studentId: owner_id, studentName: owner_name, sourceId: mine ? data.feedback.source : id, copyId: mine ? id : null })
-        cloudProjectIdRef.current = mine ? id : null
+        // Someone else's work (teacher viewing a student). The first Save asks
+        // "replace their drawing?" and, once confirmed, writes over it; nothing
+        // is saved (or autosaved) before that.
+        setFeedback({ studentId: owner_id, studentName: owner_name, sourceId: id })
+        cloudProjectIdRef.current = null
       } else {
         setFeedback(null)
         cloudProjectIdRef.current = id
@@ -17669,9 +17672,11 @@ const App3D = forwardRef(function App3D(props, ref) {
       {cloudSaveOpen&&(
         <CloudSavePanel
           classes={cloudSaveClasses}
-          defaultName={feedbackStudent ? `${projectName || 'Project'} (feedback)` : undefined}
-          heading={feedbackStudent ? `☁ Save a copy to ${feedbackStudent}'s folder` : undefined}
-          fixedNote={feedbackStudent ? `${feedbackStudent}'s original is not changed. This saves your edited version as a new project in their folder, in the same class.` : null}
+          defaultName={projectName || undefined}
+          heading={feedbackStudent ? `☁ Replace ${feedbackStudent}'s drawing?` : undefined}
+          fixedNote={feedbackStudent ? `This replaces ${feedbackStudent}'s drawing "${projectName || 'Project'}" with your edited version, and their previous version can't be brought back. If you might want it, cancel and use Save As to keep a copy on your computer first.` : null}
+          hideName={!!feedbackStudent}
+          saveLabel={feedbackStudent ? 'Replace drawing' : 'Save'}
           onSave={handleCloudSaveSubmit}
           onClose={()=>setCloudSaveOpen(false)}
         />

@@ -93,22 +93,13 @@ export async function updateCloudProject(id, name, dataObj) {
 }
 
 /**
- * Teacher/admin only: saves an edited version of a STUDENT's project as a new
- * project in that student's folder (the original is never touched).
- * Returns {id, name, class_id, created_at, updated_at}.
+ * Teacher/admin only: saves over one of their school's STUDENT's projects, replacing
+ * the student's drawing in place (no copy is made). The server refuses anyone who
+ * isn't staff at that student's school, and this is never blocked by the student's
+ * storage limit. Returns {id, name, updated_at}.
  */
-export async function saveFeedbackCopy(studentId, sourceProjectId, name, dataObj) {
-  const res = await request(`${BASE}/school-admin/students/${encodeURIComponent(studentId)}/projects`, {
-    method: 'POST',
-    headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ source_project_id: sourceProjectId, name, data: dataObj }),
-  })
-  return res.json()
-}
-
-/** Re-saves a feedback copy this teacher created earlier (server refuses anything else). */
-export async function updateFeedbackCopy(studentId, copyId, name, dataObj) {
-  const res = await request(`${BASE}/school-admin/students/${encodeURIComponent(studentId)}/projects/${encodeURIComponent(copyId)}`, {
+export async function updateStudentProject(studentId, projectId, name, dataObj) {
+  const res = await request(`${BASE}/school-admin/students/${encodeURIComponent(studentId)}/projects/${encodeURIComponent(projectId)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify({ name, data: dataObj }),

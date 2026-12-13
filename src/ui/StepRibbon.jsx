@@ -141,7 +141,7 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
                   fontFamily: 'sans-serif', fontSize: 12, lineHeight: 1.45, whiteSpace: 'normal',
                   boxShadow: '0 4px 16px rgba(0,0,0,0.45)', pointerEvents: 'none',
                 }}>
-                  {state === 'done' && <div style={{ color: '#7ee08f', fontFamily: 'monospace', fontSize: 11, marginBottom: 3 }}>{step.label}</div>}
+                  {state === 'done' && <div style={{ color, fontFamily: 'monospace', fontSize: 11, marginBottom: 3 }}>{step.label}</div>}
                   {tip}
                 </div>
               )}

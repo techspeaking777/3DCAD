@@ -111,10 +111,13 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
             padding: i === 0 ? '0 17px 0 10px' : '0 17px 0 14px',
             fontFamily: 'monospace', fontSize: 11, letterSpacing: '0.05em', whiteSpace: 'nowrap',
             cursor: state === 'done' ? 'pointer' : 'default',
-            ...(state === 'done'    ? { background: '#1f3d2a', color: '#7ee08f' }
+            // One colour family: done = faded tool colour, current = solid, next = outline only.
+            // (Green is kept for the Finish / Apply buttons.)
+            ...(state === 'done'    ? { background: color + '30', color }
               : state === 'current' ? { background: color, color: '#0d0d1a', fontWeight: 'bold' }
-              :                       { background: '#22223a', color: '#6b7690' }),
+              :                       { background: '#3a3f5c', color: '#6b7690' }),
           }
+          const label = <>{step.id}&nbsp;{String(step.label).toUpperCase()}</>
           // The step and its options are separate items of the wrapping row, so
           // in a narrow window the options flow onto the next line.
           return (
@@ -122,8 +125,13 @@ export function SmartStepBar({ op, currentStep, color, onStepBack, steps = [], h
             <div style={{ position: 'relative', display: 'flex', alignItems: 'center', flexShrink: 0 }}
               onMouseEnter={() => setHoverStep(step.id)} onMouseLeave={() => setHoverStep(h => h === step.id ? null : h)}>
               <div style={shapeStyle} data-help={state === 'current' ? 'current' : undefined} onClick={state === 'done' ? () => onStepBack?.(step.id) : undefined}>
-                {state === 'done' ? <span style={{ fontSize: 13, fontWeight: 'bold' }}>✓</span>
-                  : <>{step.id}&nbsp;{String(step.label).toUpperCase()}</>}
+                {state === 'done' ? <><span style={{ fontSize: 12, fontWeight: 'bold' }}>✓</span>{String(step.label).toUpperCase()}</>
+                  : state === 'next' ? <>
+                    {/* hollow chevron: the bar's colour 1 px inside the outline colour */}
+                    <span style={{ position: 'absolute', inset: 1, clipPath: shapeStyle.clipPath, background: compact ? '#141428' : '#0c0c1a' }}/>
+                    <span style={{ position: 'relative' }}>{label}</span>
+                  </>
+                  : label}
               </div>
               {hoverStep === step.id && tip && (
                 <div style={{

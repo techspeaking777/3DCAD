@@ -3,7 +3,7 @@ import { pxToMm, mmToPx, ALIGN_SNAP_DIST, ACQUIRE_DIST, SELECT_DIST, LINE_SNAP_D
 import { angleOnArc, computeAllIntersections, circleCircleIntersect } from './geometry/intersections.js'
 import { getGeoSnap, getAllSnapPoints, checkAngle, checkAngleTight, getAngleSnap, applyTracking, computeLiveAngle, getTanPtsOnCircle, getExternalTangentPairs, nearestPt, nearestOnSegment } from './geometry/snap.js'
 import { computeTrimPreview, performTrim, computeDeletePreview, distToSeg } from './tools/trimDelete.js'
-import { nearestOffsetEntity, computeOffsetPreview, finalOffsetSpline, distToEntity } from './tools/offsetMath.js'
+import { nearestOffsetEntity, computeOffsetPreview, finalOffsetSpline, distToEntity, findOffsetChain, computeChainOffset, distToChain } from './tools/offsetMath.js'
 import { nearestMirrorEntity, buildMirror } from './tools/mirrorMath.js'
 import { nearestMoveCopyEntity, buildCopies, removeSelected } from './tools/moveCopyMath.js'
 import { nearestRotateCopyEntity, rotatePoint, buildRotatedCopies } from './tools/rotateCopyMath.js'
@@ -67,6 +67,8 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   const [offsetEntity,setOffsetEntity]=useState(null)    // locked entity after click
   const [offsetDistInput,setOffsetDistInput]=useState('')   // non-empty = locked/fixed distance, empty = live mouse-follow
   const [offsetPreview,setOffsetPreview]=useState(null)
+  // Offset: CHAIN (default) copies the whole joined outline, ONE just the clicked piece.
+  const [offsetChain,setOffsetChain]=useState(true)
   const [offsetHover,setOffsetHover]=useState(null)
   const [mirrorSel,setMirrorSel]=useState([])
   const [mirrorAccepted,setMirrorAccepted]=useState(false)
@@ -114,6 +116,9 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   const [pKeyDown,setPKeyDown]=useState(false)
   const [drawStyle,setDrawStyle]=useState(null) // null|'dashed'|'construction'
   const [perpSourceLineIdx,setPerpSourceLineIdx]=useState(null)
+  // P pressed while a line chain is in progress: the next segment comes out
+  // square to the last one, then the chain carries on with P off.
+  const perpChainRef=useRef(false)
   // Trace tool (2026-11-22, as in the 3D sketch): picture + settings in the
   // ribbon; the traced outline (picture faint behind it) follows the mouse and
   // a click places it. The picture stays loaded between uses.
@@ -429,7 +434,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
     setStartPoint(null);setCircleCenter(null)
     setCircleTanA(null);setCircleTanB(null)
     setDimInput('');setDimLocked(false);setAngleInput('');setAngleLocked(false);setFocusField('dim')
-    setTrackedPts([]);trackedPtsRef.current=[];setDeferredTangent(null);setTKeyDown(false);setPKeyDown(false);setPerpSourceLineIdx(null)
+    setTrackedPts([]);trackedPtsRef.current=[];setDeferredTangent(null);setTKeyDown(false);setPKeyDown(false);setPerpSourceLineIdx(null);perpChainRef.current=false
   }
   // Typing a length/distance and/or angle only locks that value in — placing
   // the actual line or move/copy still requires a canvas click (see
@@ -577,6 +582,15 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
     setOffsetEntity(null)
     setOffsetDistInput('')
     setOffsetPreview(null);setOffsetHover(null)
+  }
+  // The joined outline an Offset pick belongs to (CHAIN mode), or null = one piece.
+  function offsetChainOf(ent){ return offsetChain&&ent?findOffsetChain(ent,lines,arcs,splines):null }
+  // Live offset distance: mouse to the picked piece, or to the nearest piece of its chain.
+  function offsetLiveDistPx(mouse){
+    if (!offsetEntity) return 0
+    const ch=offsetChainOf(offsetEntity); if (ch) return distToChain(mouse,ch,lines,arcs)
+    const e=offsetEntity.kind==='line'?lines[offsetEntity.idx]:offsetEntity.kind==='circle'?circles[offsetEntity.idx]:offsetEntity.kind==='arc'?arcs[offsetEntity.idx]:splines[offsetEntity.idx]
+    return e?distToEntity(mouse,e,offsetEntity.kind):0
   }
   function resetMirror(){
     setMirrorSel([]);setMirrorAccepted(false)
@@ -927,11 +941,10 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
     if (offsetEntity.kind==='arc')    entity=arcs[offsetEntity.idx]
     if (offsetEntity.kind==='spline') entity=splines[offsetEntity.idx]
     if (!entity){setOffsetPreview(null);return}
-    const distPx=offsetDistInput
-      ? mmToPx(parseFloat(offsetDistInput)||1)
-      : distToEntity(mousePos,entity,offsetEntity.kind)
-    setOffsetPreview(computeOffsetPreview(entity,offsetEntity.kind,distPx,mousePos))
-  },[tool,mousePos,offsetEntity,offsetDistInput,lines,circles,arcs,splines])
+    const distPx=offsetDistInput ? mmToPx(parseFloat(offsetDistInput)||1) : offsetLiveDistPx(mousePos)
+    const chain=offsetChainOf(offsetEntity)
+    setOffsetPreview(chain?computeChainOffset(chain,lines,arcs,distPx,mousePos):computeOffsetPreview(entity,offsetEntity.kind,distPx,mousePos))
+  },[tool,mousePos,offsetEntity,offsetDistInput,offsetChain,lines,circles,arcs,splines])
 
   useEffect(()=>{
     if (tool!=='offset'||!mousePos){setOffsetHover(null);return}
@@ -1226,6 +1239,27 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
     if (len<1e-10) return Math.hypot(px-x1,py-y1)
     return Math.abs((py-y1)*dx-(px-x1)*dy)/len
   }
+  // The line to square off when P is pressed mid-line: the newest line that
+  // ends at the start point (the segment just drawn), else a line the start
+  // point lies on (a line started on an edge).
+  function perpSourceAt(pt){
+    const ls=linesRef.current
+    for (let i=ls.length-1;i>=0;i--){const l=ls[i]
+      if (Math.hypot(l.x2-pt.x,l.y2-pt.y)<1e-6||Math.hypot(l.x1-pt.x,l.y1-pt.y)<1e-6) return i}
+    for (let i=ls.length-1;i>=0;i--){const l=ls[i]
+      const f=calcPerpFoot(pt.x,pt.y,l.x1,l.y1,l.x2,l.y2,true)
+      if (Math.hypot(f.x-pt.x,f.y-pt.y)<0.5) return i}
+    return null
+  }
+  // P (key or ribbon button). Mid-line it squares the NEXT segment off the last one.
+  function togglePerp(){
+    const next=!pKeyDown
+    setPKeyDown(next)
+    if (startPoint&&!deferredTangent){
+      perpChainRef.current=next
+      setPerpSourceLineIdx(next?perpSourceAt(startPoint):null)
+    }
+  }
   // Find nearest line to cursor within threshold (pixels).
   // Uses SELECT_DIST (generous) so user doesn't need pixel-perfect aim.
   function findNearestLineForPerp(mouse, lines, excludeIdx=null) {
@@ -1363,6 +1397,10 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
     }
 
     // Use live-transformed geometry during select handle drag
+    // Offset CHAIN: light up every piece of the outline under the mouse / picked.
+    const offChainSel=tool==='offset'?offsetChainOf(offsetEntity):null
+    const offChainHov=tool==='offset'&&!offsetEntity?offsetChainOf(offsetHover):null
+    const inOffChain=(ch,kind,idx)=>!!ch&&ch.items.some(p=>p.kind===kind&&p.idx===idx)
     const drawLines   = selectLiveGeom?.lines   || lines
     const drawCircles = selectLiveGeom?.circles || circles
     const drawArcs    = selectLiveGeom?.arcs    || arcs
@@ -1370,8 +1408,8 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
 
     drawLines.forEach((line,idx)=>{
       const isDelTarget=deletePreview?.kind==='line'&&deletePreview.idx===idx
-      const isOffSel=offsetEntity?.kind==='line'&&offsetEntity.idx===idx
-      const isOffHov=offsetHover?.kind==='line'&&offsetHover.idx===idx&&!isOffSel
+      const isOffSel=(offsetEntity?.kind==='line'&&offsetEntity.idx===idx)||inOffChain(offChainSel,'line',idx)
+      const isOffHov=((offsetHover?.kind==='line'&&offsetHover.idx===idx)||inOffChain(offChainHov,'line',idx))&&!isOffSel
       const isMirSel=mirrorSel.some(e=>e.kind==='line'&&e.idx===idx)
       const isMirHov=mirrorHover?.kind==='line'&&mirrorHover.idx===idx&&!isMirSel
       const isMCSel=moveCopySel.some(e=>e.kind==='line'&&e.idx===idx)
@@ -1413,8 +1451,8 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
 
     drawArcs.forEach((arc,idx)=>{
       const isDelTarget=deletePreview?.kind==='arc'&&deletePreview.idx===idx
-      const isOffSel=offsetEntity?.kind==='arc'&&offsetEntity.idx===idx
-      const isOffHov=offsetHover?.kind==='arc'&&offsetHover.idx===idx&&!isOffSel
+      const isOffSel=(offsetEntity?.kind==='arc'&&offsetEntity.idx===idx)||inOffChain(offChainSel,'arc',idx)
+      const isOffHov=((offsetHover?.kind==='arc'&&offsetHover.idx===idx)||inOffChain(offChainHov,'arc',idx))&&!isOffSel
       const isMirSel=mirrorSel.some(e=>e.kind==='arc'&&e.idx===idx)
       const isMirHov=mirrorHover?.kind==='arc'&&mirrorHover.idx===idx&&!isMirSel
       const isMCSel=moveCopySel.some(e=>e.kind==='arc'&&e.idx===idx)
@@ -1565,14 +1603,10 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
         const s2=p.polyline?p.points:sampleSpline(p.points,p.closed,16)
         ctx.beginPath();ctx.moveTo(s2[0].x,s2[0].y);s2.slice(1).forEach(pt=>ctx.lineTo(pt.x,pt.y));ctx.stroke()
       }
+      else if (p.kind==='chain'&&!p.error){p.lines.forEach(l=>{ctx.beginPath();ctx.moveTo(l.x1,l.y1);ctx.lineTo(l.x2,l.y2);ctx.stroke()});p.arcs.forEach(a=>{ctx.beginPath();ctx.arc(a.cx,a.cy,a.r,a.startAngle,a.endAngle,false);ctx.stroke()})}
       ctx.setLineDash([]);ctx.restore()
-      const distMm=offsetDistInput?parseFloat(offsetDistInput)||0:
-        (offsetEntity&&mousePos?pxToMm(distToEntity(mousePos,
-          offsetEntity.kind==='line'?drawLines[offsetEntity.idx]:
-          offsetEntity.kind==='circle'?drawCircles[offsetEntity.idx]:
-          offsetEntity.kind==='arc'?drawArcs[offsetEntity.idx]:drawSplines[offsetEntity.idx],
-          offsetEntity.kind)):0)
-      drawLabel(ctx,(offsetDistInput?'🔒 ':'')+distMm.toFixed(1)+' mm · click to place',mousePos.x,mousePos.y-24/sc,'#4CAF50',sc)
+      const distMm=offsetDistInput?parseFloat(offsetDistInput)||0:(offsetEntity&&mousePos?pxToMm(offsetLiveDistPx(mousePos)):0)
+      drawLabel(ctx,(p.error?'Too far — the shape folds over':(offsetDistInput?'🔒 ':'')+distMm.toFixed(1)+' mm · click to place'),mousePos.x,mousePos.y-24/sc,'#4CAF50',sc)
     }
 
     // Mirror axis + preview
@@ -2684,9 +2718,10 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
         if (hit) setOffsetEntity(hit)
       } else {
         // Second click — place the offset
-        if (!offsetPreview) return
+        if (!offsetPreview||offsetPreview.error) return
         commit(snapshot())
         if (offsetPreview.kind==='line')   setLines(p=>[...p,{x1:offsetPreview.x1,y1:offsetPreview.y1,x2:offsetPreview.x2,y2:offsetPreview.y2,...(offsetPreview.style?{style:offsetPreview.style}:{})}])
+        if (offsetPreview.kind==='chain'){setLines(p=>[...p,...offsetPreview.lines.map(l=>({...l}))]);setArcs(p=>[...p,...offsetPreview.arcs.map(a=>({...a}))])}
         if (offsetPreview.kind==='circle') setCircles(p=>[...p,{cx:offsetPreview.cx,cy:offsetPreview.cy,r:offsetPreview.r,...(offsetPreview.style?{style:offsetPreview.style}:{})}])
         if (offsetPreview.kind==='arc')    setArcs(p=>[...p,{cx:offsetPreview.cx,cy:offsetPreview.cy,r:offsetPreview.r,startAngle:offsetPreview.startAngle,endAngle:offsetPreview.endAngle,...(offsetPreview.style?{style:offsetPreview.style}:{})}])
         if (offsetPreview.kind==='spline'){const sp=finalOffsetSpline(offsetPreview);setSplines(p=>[...p,{...sp}])}
@@ -2888,8 +2923,16 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
               ? calcPerpFoot(startPoint.x,startPoint.y,hit.line.x1,hit.line.y1,hit.line.x2,hit.line.y2,true)
               : raw
           }
+          if (Math.hypot(endPt.x-startPoint.x,endPt.y-startPoint.y)<1e-6) return
           commit(snapshot());setLines(p=>[...p,{x1:startPoint.x,y1:startPoint.y,x2:endPt.x,y2:endPt.y,...(drawStyle?{style:drawStyle}:{})}])
-          resetDrawState()
+          if (perpChainRef.current){
+            // P was pressed mid-line: carry on from this square segment's end, P off.
+            perpChainRef.current=false
+            setPKeyDown(false);setPerpSourceLineIdx(null)
+            setStartPoint(endPt)
+            setDimInput('');setDimLocked(false);setAngleInput('');setAngleLocked(false);setFocusField('dim')
+            setTrackedPts([{...endPt,sticky:true}]);trackedPtsRef.current=[{...endPt,sticky:true}]
+          } else resetDrawState()
           return
         }
         const geo=getGeoSnap(raw,lines,circles,arcs,startPoint,tKeyDown,splines,intersectionPts)
@@ -3166,7 +3209,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       return
     }
     if ((e.key==='t'||e.key==='T')&&!e.ctrlKey&&!e.shiftKey&&(tool==='line'||tool==='circle')){setTKeyDown(p=>!p);return}
-    if ((e.key==='p'||e.key==='P')&&!e.ctrlKey&&!e.shiftKey&&tool==='line'){setPKeyDown(p=>!p);return}
+    if ((e.key==='p'||e.key==='P')&&!e.ctrlKey&&!e.shiftKey&&tool==='line'){togglePerp();return}
     // R = Rectangle (again = centre rectangle), A = 3-point arc: the Line /
     // Circle tool modes. Esc drops the points clicked so far.
     if (!e.ctrlKey&&!e.metaKey&&!e.altKey&&tool!=='rotatecopy'&&tool!=='text'){
@@ -3321,8 +3364,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
         if (e.key==='Tab'){
           e.preventDefault()
           if (!offsetDistInput && mousePos){
-            const entity=offsetEntity.kind==='line'?lines[offsetEntity.idx]:offsetEntity.kind==='circle'?circles[offsetEntity.idx]:offsetEntity.kind==='arc'?arcs[offsetEntity.idx]:splines[offsetEntity.idx]
-            setOffsetDistInput(pxToMm(distToEntity(mousePos,entity,offsetEntity.kind)).toFixed(1))
+            setOffsetDistInput(pxToMm(offsetLiveDistPx(mousePos)).toFixed(1))
           }
           return
         }
@@ -4053,13 +4095,17 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       const step = offsetEntity ? 2 : 1
       const ent = offsetEntity && (offsetEntity.kind === 'line' ? lines[offsetEntity.idx] : offsetEntity.kind === 'circle' ? circles[offsetEntity.idx]
         : offsetEntity.kind === 'arc' ? arcs[offsetEntity.idx] : splines[offsetEntity.idx])
-      const live = step === 2 && mousePos && ent ? pxToMm(distToEntity(mousePos, ent, offsetEntity.kind)) : null
+      const live = step === 2 && mousePos && ent ? pxToMm(offsetLiveDistPx(mousePos)) : null
       const setDist = () => { if (!offsetDistInput && live != null) setOffsetDistInput(live.toFixed(1)) }
+      const offModeBtns = [
+        { label: 'CHAIN', enabled: true, active: offsetChain, title: 'Copy the whole joined outline (lines and arcs), corners joined', onClick: () => setOffsetChain(true) },
+        { label: 'ONE', enabled: true, active: !offsetChain, title: 'Copy just the piece you click', onClick: () => setOffsetChain(false) },
+      ]
       return {
         op: 'OFFSET', color,
         steps: [{ id: 1, label: 'Pick' }, { id: 2, label: 'Distance' }],
         currentStep: step,
-        action: step === 1 ? null : [
+        action: [...offModeBtns, ...(step === 1 ? [] : [{ divider: true },
           { node: (
             <div style={field(color)} title="How far away the copy sits — follows the mouse until you type">
               {label('DISTANCE')}
@@ -4070,9 +4116,10 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
               {unit('mm')}
             </div>
           ) },
-          { label: '✓ Set distance', enabled: !!offsetPreview, title: 'Fix the distance (Enter) — then click the side to place it', onClick: setDist },
-        ],
-        hint: step === 1 ? 'Click the line, circle or curve to make a parallel copy of.'
+          { label: '✓ Set distance', enabled: !!offsetPreview && !offsetPreview.error, title: 'Fix the distance (Enter) — then click the side to place it', onClick: setDist },
+        ])],
+        hint: step === 1 ? (offsetChain ? 'Click a line or arc of an outline to copy the whole joined shape.' : 'Click the line, circle or curve to make a parallel copy of.')
+          : offsetPreview?.error ? 'That’s too far — the shape folds over. Try a smaller distance.'
           : offsetDistInput ? `${offsetDistInput} mm — move the mouse to the side you want, then click to place it.`
           : 'Move the mouse to set the distance and side (or type a distance), then click to place it.',
         onStepBack: id => { if (id === 1) resetOffset() },
@@ -4142,7 +4189,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
           currentStep: drawing ? 2 : 1,
           action: [...modeBtns, { divider: true },
             { label: 'T', enabled: true, active: tKeyDown, title: 'Tangent — start the line touching a circle (T)', onClick: () => setTKeyDown(p => !p) },
-            { label: 'P', enabled: true, active: pKeyDown, title: 'Perpendicular — square off a line (P)', onClick: () => setPKeyDown(p => !p) },
+            { label: 'P', enabled: true, active: pKeyDown, title: 'Perpendicular — square off a line (P)', onClick: togglePerp },
             ...(drawing ? [{ divider: true },
               sizeBox({ name: 'LENGTH', value: dimInput, locked: dimLocked, onChange: v => { setDimLocked(false); setDimInput(v) }, live: lineLiveLenMm,
                 onEnter: applyDimAngleLock, title: 'Type a length, Enter locks it', autoFocus: true, ref: lineLenRef }),
@@ -4155,6 +4202,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
             ? (tKeyDown ? 'Click near a circle’s edge to start a line that touches it.'
               : pKeyDown ? 'Click a line to start a line square off it.'
               : 'Click to start a line — it snaps to ends, middles and centres.')
+            : pKeyDown ? 'Move to pick a side, then click (or type a length) — this line comes out square.'
             : 'Click the end — or type a length / angle and press Enter to lock it. Enter or double-click finishes the line.',
           onStepBack: id => { if (id === 1) resetDrawState() },
         }

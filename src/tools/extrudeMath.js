@@ -17,7 +17,8 @@
 import * as THREE from 'three'
 import { sampleSpline } from './splineMath.js'
 
-const CLOSE_TOL = 4   // world units — endpoints within this distance are "connected"
+const CLOSE_TOL = 4   // world units — a loose end this close to another end is "connected"
+const EXACT_TOL = 0.05   // ends this close really meet
 
 // Joins segment ends into shared nodes (within CLOSE_TOL). Near a short LINE
 // (under 3 × CLOSE_TOL) ends join only within a third of its length, or its
@@ -35,17 +36,36 @@ function joinSegmentEnds(segs) {
       if (Math.hypot(p.x - s.p1.x, p.y - s.p1.y) < CLOSE_TOL || Math.hypot(p.x - s.p2.x, p.y - s.p2.y) < CLOSE_TOL) endTol[k] = Math.min(endTol[k], len / 3)
     }
   }
-  const nodes = [], nodeTol = [], segNodes = []
-  const findOrAdd = k => {
-    const pt = ends[k]
-    for (let i = 0; i < nodes.length; i++) {
-      const t = Math.min(endTol[k], nodeTol[i])
-      if (Math.hypot(nodes[i].x - pt.x, nodes[i].y - pt.y) < t) { nodeTol[i] = t; return i }
+  // 1. Ends that really meet (snapped, computed corners) share a node.
+  const groups = []   // {x, y, tol, members:[endIdx]}
+  ends.forEach((p, k) => {
+    const g = groups.find(q => Math.hypot(q.x - p.x, q.y - p.y) < EXACT_TOL)
+    if (g) { g.members.push(k); g.tol = Math.min(g.tol, endTol[k]) }
+    else groups.push({ x: p.x, y: p.y, tol: endTol[k], members: [k] })
+  })
+  // 2. Only a LOOSE end (alone in its node) bridges a gap up to CLOSE_TOL —
+  // nearest loose end first, else the nearest node. Ends that already meet
+  // never jump across: an outline offset by 1–2 mm has every corner within
+  // CLOSE_TOL of the other outline's, and used to be welded onto it.
+  for (const g of groups) {
+    if (g.members.length !== 1 || g.merged) continue
+    let best = null, bestD = Infinity, bestLoose = false
+    for (const h of groups) {
+      if (h === g || h.merged) continue
+      const d = Math.hypot(h.x - g.x, h.y - g.y)
+      if (d >= Math.min(g.tol, h.tol)) continue
+      const loose = h.members.length === 1
+      if ((loose && !bestLoose) || (loose === bestLoose && d < bestD)) { best = h; bestD = d; bestLoose = loose }
     }
-    nodes.push({ x: pt.x, y: pt.y }); nodeTol.push(endTol[k])
-    return nodes.length - 1
+    if (best) { best.members.push(...g.members); best.tol = Math.min(best.tol, g.tol); g.merged = true }
   }
-  segs.forEach((_, i) => segNodes.push([findOrAdd(2 * i), findOrAdd(2 * i + 1)]))
+  const nodes = [], nodeOf = new Array(ends.length)
+  for (const g of groups) {
+    if (g.merged) continue
+    for (const k of g.members) nodeOf[k] = nodes.length
+    nodes.push({ x: g.x, y: g.y })
+  }
+  const segNodes = segs.map((_, i) => [nodeOf[2 * i], nodeOf[2 * i + 1]])
   return { nodes, segNodes }
 }
 
@@ -110,24 +130,20 @@ function pushPolylineRuns(pts, full, startIdx) {
 // ring the gaps when Finish finds no closed profile. Returns [{x,y}] (sketch px).
 export function openEnds(lines, arcs, planeId, splines = []) {
   const keep = e => (e.plane || 'XY') === planeId && (e.style !== 'construction' || e.includedEdge) && e.style !== 'axis'
-  const ends = []
-  lines.filter(keep).forEach(l => { ends.push({ x:l.x1, y:l.y1 }, { x:l.x2, y:l.y2 }) })
-  arcs.filter(keep).forEach(a => {
-    ends.push({ x:a.cx+Math.cos(a.startAngle)*a.r, y:a.cy+Math.sin(a.startAngle)*a.r },
-              { x:a.cx+Math.cos(a.endAngle)*a.r,   y:a.cy+Math.sin(a.endAngle)*a.r })
-  })
+  const segs = []
+  lines.filter(keep).forEach(l => segs.push({ p1:{ x:l.x1, y:l.y1 }, p2:{ x:l.x2, y:l.y2 }, kind:'line' }))
+  arcs.filter(keep).forEach(a => segs.push({
+    p1:{ x:a.cx+Math.cos(a.startAngle)*a.r, y:a.cy+Math.sin(a.startAngle)*a.r },
+    p2:{ x:a.cx+Math.cos(a.endAngle)*a.r,   y:a.cy+Math.sin(a.endAngle)*a.r }, kind:'arc' }))
   splines.filter(sp => keep(sp) && !sp.closed && sp.points?.length >= 2).forEach(sp => {
     const a = sp.points[0], b = sp.points[sp.points.length - 1]
-    ends.push({ x:a.x, y:a.y }, { x:b.x, y:b.y })
+    segs.push({ p1:{ x:a.x, y:a.y }, p2:{ x:b.x, y:b.y }, kind:'spline' })
   })
-  // Group ends into joints; a joint with only one end is loose.
-  const joints = []   // {x, y, n}
-  for (const p of ends) {
-    const j = joints.find(q => Math.hypot(q.x - p.x, q.y - p.y) < CLOSE_TOL)
-    if (j) j.n++
-    else joints.push({ x:p.x, y:p.y, n:1 })
-  }
-  return joints.filter(j => j.n === 1).map(({ x, y }) => ({ x, y }))
+  // A node only one end reaches is loose.
+  const { nodes, segNodes } = joinSegmentEnds(segs)
+  const n = nodes.map(() => 0)
+  segNodes.forEach(([a, b]) => { n[a]++; n[b]++ })
+  return nodes.filter((_, i) => n[i] === 1).map(({ x, y }) => ({ x, y }))
 }
 
 export function detectProfiles(lines, arcs, planeId, circles=[], splines=[]) {

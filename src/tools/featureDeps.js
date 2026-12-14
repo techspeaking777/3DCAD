@@ -29,7 +29,7 @@ export function featureNeeds(feat, feats) {
   const need = new Set()
   const addBody = solidId => { const b = baseFeatureOf(solidId, feats); if (b && b.id !== feat.id) need.add(b.id) }
   if (!isBodyOwner(feat)) addBody(feat.solidId)                       // cutout / fillet / shell
-  if (feat.operation === 'mirror') addBody(feat.sourceSolidId)
+  if (feat.operation === 'mirror' && !feat.frozenSourceStep) addBody(feat.sourceSolidId)   // a frozen mirror stands alone
   if (feat.toBodyId != null) addBody(feat.toBodyId)                  // an extrude up to a body's face
   if (feat.operation === 'join') for (const id of feat.memberFeatureIds || []) if (id !== feat.id) need.add(id)
   if (feat.planeId === 'face' && feat.facePlane?.solidId != null) addBody(feat.facePlane.solidId)

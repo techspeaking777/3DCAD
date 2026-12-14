@@ -267,6 +267,11 @@ class CadEngine {
     return this._send('importStep', params)
   }
 
+  /** {solidId} → {stepTexts:[text]} — a built body as STEP (frozen Mirror source). */
+  async shapeToStep(params) {
+    return this._send('shapeToStep', params)
+  }
+
   /** {items:[{data}]} (saved body snapshots) → {stepTexts} — imports a .trc project's bodies. */
   async snapshotsToStep(params) {
     return this._send('snapshotsToStep', params)

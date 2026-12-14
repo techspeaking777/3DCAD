@@ -1755,7 +1755,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                     <div style={{width:8,height:8,borderRadius:'50%',
                       background:feat.color||'#8E65F3', flexShrink:0}}/>
                     <span style={{color:'#8fa0b8', fontSize:10}}>
-                      mirror of {features.find(f=>f.id===feat.sourceFeatureId)?.name || '?'}
+                      mirror of {features.find(f=>f.id===feat.sourceFeatureId)?.name || feat.sourceName || '?'}
                       {' · '}{feat.mirrorPlane?.kind==='face' ? 'face' : feat.mirrorPlane?.planeId || '?'}
                       {groupSize(feat) > 1 ? ` · ${groupSize(feat)} bodies` : ''}
                     </span>
@@ -10623,8 +10623,15 @@ const App3D = forwardRef(function App3D(props, ref) {
     const base = buildBaseWorkerParams(sourceSolid)
     const ops = buildSolidOpsForWorker(sourceSolid, features)
 
+    // New mirrors keep the source AS IT IS NOW (STEP text) and are built from
+    // that, so later moves/edits/deletes of the source never touch them.
+    let frozenSourceStep = null
+    try { frozenSourceStep = (await cadEngine.shapeToStep({ solidId: sourceSolid.id })).stepTexts?.[0] || null }
+    catch (err) { console.warn('Mirror: could not freeze the source, it will follow it instead:', err) }
     const newSolidId = Date.now()
-    const meshData = await cadEngine.mirrorShape({ solidId: newSolidId, sourceSolidId: sourceSolid.id, base, ops, sourceTransform: sourceSolid.transform ?? null, plane: planeParams })
+    const meshData = await cadEngine.mirrorShape(frozenSourceStep
+      ? { solidId: newSolidId, base: { stepText: frozenSourceStep }, ops: [], plane: planeParams }
+      : { solidId: newSolidId, sourceSolidId: sourceSolid.id, base, ops, sourceTransform: sourceSolid.transform ?? null, plane: planeParams })
     const group = replicadMeshToThree(meshData, sourceSolid.color, newSolidId)
 
     setSolids(prev => [...prev, {
@@ -10642,6 +10649,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       // not the source's current transform, so moving the source later
       // doesn't drag the mirror along (see mirrorSourceTransform).
       sourceTransform: sourceSolid.transform ?? null,
+      ...(frozenSourceStep ? { frozenSourceStep, sourceName: sourceFeat.name } : {}),
     }])
     // No rebuildDependentMirrors call here — a freshly-created mirror solid
     // cannot yet have anything depending on it.
@@ -10661,6 +10669,13 @@ const App3D = forwardRef(function App3D(props, ref) {
   // source (even after mirroring) carries the mirror along, mirrored (user
   // decision 2026-11-17). The `sourceTransform` snapshot a mirror feature
   // still carries (from 9 Nov, when mirrors stayed put) is no longer read.
+  // mirrorShape params for a FROZEN mirror (frozenSourceStep): built from its own
+  // copy of the source, never the live source. Null for old (following) mirrors.
+  function frozenMirrorParams(mirrorFeat) {
+    return mirrorFeat.frozenSourceStep
+      ? { solidId: mirrorFeat.solidId, base: { stepText: mirrorFeat.frozenSourceStep }, ops: [], plane: mirrorFeat.mirrorPlane }
+      : null
+  }
   function mirrorSourceTransform(mirrorFeat, sourceSolid) {
     return sourceSolid.transform ?? null
   }
@@ -10687,7 +10702,7 @@ const App3D = forwardRef(function App3D(props, ref) {
         setBrokenEntry(f.id, brokenStepReason(f, err))
       }
     }
-    const dependents = features.filter(f => f.operation === 'mirror' && f.sourceSolidId === solid.id)
+    const dependents = features.filter(f => f.operation === 'mirror' && f.sourceSolidId === solid.id && !f.frozenSourceStep)
     if (dependents.length === 0) return
     // buildBaseWorkerParams returns null for a join/mirror source — see
     // commitMirrorSolid's comment; the worker falls back to sourceSolidId.
@@ -10830,6 +10845,11 @@ const App3D = forwardRef(function App3D(props, ref) {
   // rebuild against a different snapshot (rebuildProjectFromFeatures does
   // this, replaying a just-loaded project before its solids exist in state).
   async function rebuildFeatureSolid(feat, feats = features, solidsLookup = solids) {
+    if (feat.operation === 'mirror' && feat.frozenSourceStep) {
+      let meshData = await cadEngine.mirrorShape(frozenMirrorParams(feat))
+      if (feat.transform) meshData = await cadEngine.transformShape({ solidId: feat.solidId, position: feat.transform.position, rotation: feat.transform.rotation })
+      return meshData
+    }
     if (feat.operation === 'mirror') {
       const sourceSolid = solidsLookup.find(s => s.id === feat.sourceSolidId)
       if (!sourceSolid) throw new Error('Mirror source solid not found')
@@ -10893,7 +10913,10 @@ const App3D = forwardRef(function App3D(props, ref) {
     const members = []
     const rebuiltSolids = []
     for (const mf of memberFeats) {
-      if (mf.operation === 'mirror') {
+      if (mf.operation === 'mirror' && mf.frozenSourceStep) {
+        await cadEngine.mirrorShape(frozenMirrorParams(mf))
+        members.push({ solidId: mf.solidId, base: null, ops: [] })
+      } else if (mf.operation === 'mirror') {
         const sourceSolid = solidsLookup.find(s => s.id === mf.sourceSolidId)
           || rebuiltSolids.find(s => s.id === mf.sourceSolidId)
         if (!sourceSolid) throw new Error('Mirror source solid not found (join member)')

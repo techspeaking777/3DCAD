@@ -1800,6 +1800,13 @@ self.onmessage = async function(e) {
 
     // Import a Retro CAD project: each saved body snapshot → STEP text, so the
     // app adds it through the ordinary STEP import. Nothing is stored here.
+    // A built body → STEP text (a new Mirror keeps the source as it was then).
+    if (type==='shapeToStep') {
+      const shape = shapeStore.get(params.solidId)
+      if (!shape) throw new Error('Body not built yet')
+      self.postMessage({ type:'result', id, stepTexts: [await shape.blobSTEP().text()] })
+      return
+    }
     if (type==='snapshotsToStep') {
       const stepTexts = []
       for (const { data } of params.items) {

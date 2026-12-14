@@ -1752,7 +1752,7 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       return !!filletFaceHoverRef.current
     },
 
-    raycastSolidFace(clientX, clientY) {
+    raycastSolidFace(clientX, clientY, withLoops = false) {
       const s = stateRef.current; if (!s?.solidsGroup) return null
       const el = mountRef.current; if (!el) return null
       const rect = el.getBoundingClientRect()
@@ -1767,7 +1767,13 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       if (!meshHit) return null
       const SCALE = 2
       const p = meshHit.point
-      return { solidId: findOwningSolidId(meshHit.object), point: [p.x/SCALE, p.y/SCALE, p.z/SCALE] }
+      // withLoops: the outline of just this face (world units), for a hover highlight.
+      let loops = null
+      if (withLoops && meshHit.face && !meshHit.object.parent?.userData?.smoothed) {
+        const normal = meshHit.face.normal.clone().transformDirection(meshHit.object.matrixWorld).normalize()
+        loops = facePickBoundaryLoops({ object: meshHit.object, point: meshHit.point }, normal)
+      }
+      return { solidId: findOwningSolidId(meshHit.object), point: [p.x/SCALE, p.y/SCALE, p.z/SCALE], loops }
     },
 
     /**

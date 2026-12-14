@@ -224,6 +224,8 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   const [circleMode,setCircleMode]=useState('circle')
   const [shapePts,setShapePts]=useState([])
   const [rectW,setRectW]=useState(''), [rectH,setRectH]=useState(''), [arcR,setArcR]=useState('')
+  // Rectangle size boxes: WIDTH gets the cursor once the first corner is down, Tab → HEIGHT.
+  const rectWRef=useRef(null), rectHRef=useRef(null)
 
   // Drag window select — tracks an active selection rectangle
   const [dragSelectRect,setDragSelectRect]=useState(null)
@@ -427,6 +429,9 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       setShapePts([])
     }
   }
+  useEffect(()=>{
+    if (tool==='line'&&lineMode!=='line'&&shapePts.length===1){const el=rectWRef.current;if(el){el.focus();el.select()}}
+  },[tool,lineMode,shapePts.length])
   function chooseLineMode(m){resetDrawState();setLineMode(m)}
   function chooseCircleMode(m){resetDrawState();setCircleMode(m)}
   function resetDrawState(){
@@ -4156,7 +4161,11 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
           <input ref={ref} autoFocus={autoFocus} value={value}
             onChange={e => { if (re.test(e.target.value)) onChange(e.target.value) }}
             onKeyDown={e => {
-              if (e.key === 'Tab' && ref) { const other = ref === lineLenRef ? lineAngRef.current : lineLenRef.current; if (other) setTimeout(() => other.focus(), 0) }
+              if (e.key === 'Tab' && ref) {
+                const other = ref === lineLenRef ? lineAngRef.current : ref === lineAngRef ? lineLenRef.current
+                  : ref === rectWRef ? rectHRef.current : ref === rectHRef ? rectWRef.current : null
+                if (other) setTimeout(() => { other.focus(); other.select() }, 0)
+              }
               keepKeys(e, () => { onEnter?.(); e.target.blur() })
             }}
             placeholder={live != null ? live.toFixed(1) : '—'} style={inputStyle(locked, 46)}/>
@@ -4167,16 +4176,19 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       if (isLine && lineMode !== 'line') {
         const centre = lineMode === 'rectc'
         const step = shapePts.length > 0 ? 2 : 1
+        // Enter with both sizes typed places it; the mouse picks which way it goes.
+        const placeTypedRect = () => { if (shapePts.length === 1 && mousePos && parseFloat(rectW) > 0 && parseFloat(rectH) > 0) handleShapeClick(mousePos) }
         return {
           op: centre ? 'CENTRE RECTANGLE' : 'RECTANGLE', color,
           steps: [{ id: 1, label: centre ? 'Centre' : 'First corner' }, { id: 2, label: 'Opposite corner' }],
           currentStep: step,
           action: [...modeBtns, { divider: true },
-            sizeBox({ name: 'WIDTH', value: rectW, locked: rectW !== '' && parseFloat(rectW) > 0, onChange: setRectW, live: shapeLive?.w ?? null, title: 'Type a width to lock it (used for one rectangle)' }),
-            sizeBox({ name: 'HEIGHT', value: rectH, locked: rectH !== '' && parseFloat(rectH) > 0, onChange: setRectH, live: shapeLive?.h ?? null, title: 'Type a height to lock it (used for one rectangle)' }),
+            sizeBox({ name: 'WIDTH', value: rectW, locked: rectW !== '' && parseFloat(rectW) > 0, onChange: setRectW, live: shapeLive?.w ?? null, title: 'Type a width to lock it (used for one rectangle) — Tab goes to height', ref: rectWRef, onEnter: placeTypedRect }),
+            sizeBox({ name: 'HEIGHT', value: rectH, locked: rectH !== '' && parseFloat(rectH) > 0, onChange: setRectH, live: shapeLive?.h ?? null, title: 'Type a height to lock it (used for one rectangle) — Tab goes to width', ref: rectHRef, onEnter: placeTypedRect }),
           ],
           hint: step === 1 ? (centre ? 'Click the centre of the rectangle.' : 'Click the first corner.') + ' Typing a width or height locks it. Esc starts again.'
-            : 'Click the opposite corner.' + (rectW || rectH ? ' The typed size is locked.' : ''),
+            : (rectW && rectH ? 'Press Enter (or click) to place it — the mouse picks which way it goes.'
+              : 'Click the opposite corner — or type a width, Tab, a height, then Enter.'),
           onStepBack: id => { if (id === 1) setShapePts([]) },
         }
       }

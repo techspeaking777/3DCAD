@@ -2497,6 +2497,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   const [circleMode,setCircleMode]=useState('circle')
   const [shapePts,setShapePts]=useState([])
   const [rectW,setRectW]=useState(''), [rectH,setRectH]=useState(''), [arcR,setArcR]=useState('')
+  // Rectangle size boxes: WIDTH gets the cursor once the first corner is down, Tab → HEIGHT.
+  const rectWRef=useRef(null), rectHRef=useRef(null)
 
   // Drag window select — tracks an active selection rectangle
   const [dragSelectRect,setDragSelectRect]=useState(null)
@@ -2824,6 +2826,9 @@ const App3D = forwardRef(function App3D(props, ref) {
       setShapePts([])
     }
   }
+  useEffect(()=>{
+    if (tool==='line'&&lineMode!=='line'&&shapePts.length===1){const el=rectWRef.current;if(el){el.focus();el.select()}}
+  },[tool,lineMode,shapePts.length])
   function chooseLineMode(m){resetDrawState();setLineMode(m)}
   function chooseCircleMode(m){resetDrawState();setCircleMode(m)}
   function resetDrawState(){
@@ -3191,7 +3196,11 @@ const App3D = forwardRef(function App3D(props, ref) {
           <input ref={ref} autoFocus={autoFocus} value={value}
             onChange={e => { if (re.test(e.target.value)) onChange(e.target.value) }}
             onKeyDown={e => {
-              if (e.key === 'Tab' && ref) { const other = ref === lineLenRef ? lineAngRef.current : lineLenRef.current; if (other) setTimeout(() => other.focus(), 0) }
+              if (e.key === 'Tab' && ref) {
+                const other = ref === lineLenRef ? lineAngRef.current : ref === lineAngRef ? lineLenRef.current
+                  : ref === rectWRef ? rectHRef.current : ref === rectHRef ? rectWRef.current : null
+                if (other) setTimeout(() => { other.focus(); other.select() }, 0)
+              }
               keepKeys(e, () => { onEnter?.(); e.target.blur() })
             }}
             placeholder={live != null ? live.toFixed(1) : '—'} style={inputStyle(locked, 46)}/>
@@ -3202,16 +3211,19 @@ const App3D = forwardRef(function App3D(props, ref) {
       if (isLine && lineMode !== 'line') {
         const centre = lineMode === 'rectc'
         const step = shapePts.length > 0 ? 2 : 1
+        // Enter with both sizes typed places it; the mouse picks which way it goes.
+        const placeTypedRect = () => { if (shapePts.length === 1 && mousePos && parseFloat(rectW) > 0 && parseFloat(rectH) > 0) handleShapeClick(mousePos) }
         return {
           op: centre ? 'CENTRE RECTANGLE' : 'RECTANGLE', color,
           steps: [{ id: 1, label: centre ? 'Centre' : 'First corner' }, { id: 2, label: 'Opposite corner' }],
           currentStep: step,
           action: [...modeBtns, { divider: true },
-            sizeBox({ name: 'WIDTH', value: rectW, locked: rectW !== '' && parseFloat(rectW) > 0, onChange: setRectW, live: shapeLive?.w ?? null, title: 'Type a width to lock it (used for one rectangle)' }),
-            sizeBox({ name: 'HEIGHT', value: rectH, locked: rectH !== '' && parseFloat(rectH) > 0, onChange: setRectH, live: shapeLive?.h ?? null, title: 'Type a height to lock it (used for one rectangle)' }),
+            sizeBox({ name: 'WIDTH', value: rectW, locked: rectW !== '' && parseFloat(rectW) > 0, onChange: setRectW, live: shapeLive?.w ?? null, title: 'Type a width to lock it (used for one rectangle) — Tab goes to height', ref: rectWRef, onEnter: placeTypedRect }),
+            sizeBox({ name: 'HEIGHT', value: rectH, locked: rectH !== '' && parseFloat(rectH) > 0, onChange: setRectH, live: shapeLive?.h ?? null, title: 'Type a height to lock it (used for one rectangle) — Tab goes to width', ref: rectHRef, onEnter: placeTypedRect }),
           ],
           hint: step === 1 ? (centre ? 'Click the centre of the rectangle.' : 'Click the first corner.') + ' Typing a width or height locks it. Esc starts again.'
-            : 'Click the opposite corner.' + (rectW || rectH ? ' The typed size is locked.' : ''),
+            : (rectW && rectH ? 'Press Enter (or click) to place it — the mouse picks which way it goes.'
+              : 'Click the opposite corner — or type a width, Tab, a height, then Enter.'),
           onStepBack: id => { if (id === 1) setShapePts([]) },
         }
       }
@@ -11352,15 +11364,27 @@ const App3D = forwardRef(function App3D(props, ref) {
   // {s, point} the corner snap returns, so the extrude's end face lands on the
   // face being pointed at (at that spot, for a tilted face). Null off the bodies.
   function extrudeFaceSnap(e, vp, p) {
-    const hit = vp.raycastSolidFace?.(e.clientX, e.clientY)
-    return hit ? { s: signedDepthTo(hit.point, p), point: hit.point, solidId: hit.solidId } : null
+    const hit = vp.raycastSolidFace?.(e.clientX, e.clientY, true)
+    return hit ? { s: signedDepthTo(hit.point, p), point: hit.point, solidId: hit.solidId, loops: hit.loops } : null
   }
 
   // Orange dot at the snapped point, drawn on top of the extrude preview.
-  function drawExtrudeSnapDot(vp, point) {
+  // To Face: the target face lit the same green as a face picked to sketch on.
+  function drawExtrudeSnapDot(vp, point, loops) {
     const oc = vp.getExtrudePreviewCanvas(); if (!oc) return
     const ctx = oc.getContext('2d')
     const SCALE = 2
+    if (loops?.length) {
+      ctx.save(); ctx.setTransform(1,0,0,1,0,0)
+      const pts = loops.map(l => l.map(v => vp.worldToScreen(v.x, v.y, v.z)))
+      if (pts.every(l => l.every(Boolean))) {
+        ctx.beginPath()
+        for (const l of pts) { l.forEach((q, i) => i ? ctx.lineTo(q.x, q.y) : ctx.moveTo(q.x, q.y)); ctx.closePath() }
+        ctx.fillStyle = 'rgba(144, 238, 144, 0.35)'; ctx.fill('evenodd')
+        ctx.strokeStyle = '#7CFC7C'; ctx.lineWidth = 3; ctx.lineJoin = 'round'; ctx.stroke()
+      }
+      ctx.restore()
+    }
     const sp = vp.worldToScreen(point[0]*SCALE, point[1]*SCALE, point[2]*SCALE)
     if (!sp) return
     ctx.save()
@@ -11468,7 +11492,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       // 'both' extends the same distance each way, so total depth is double.
       mm = Math.max(0.1, Math.abs(snap.s) * (extrudeState.direction === 'both' ? 2 : 1))
       signed = snap.s
-      extrudeSnapRef.current = { point: snap.point }
+      extrudeSnapRef.current = { point: snap.point, loops: toFace ? snap.loops : null }
     } else {
       mm = Math.abs(proj) / screenPxPerMm
       if (gridSnap) mm = Math.round(mm / gridSizeMm) * gridSizeMm
@@ -11727,7 +11751,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           }
           drawExtrudePreview(p.vp, p.profilePts, p.planeId, dir, centScreen,
             p.depthMm, p.direction, p.opType, p.color, p.facePlane, eased, p.otherProfiles)
-          if (extrudeSnapRef.current) drawExtrudeSnapDot(p.vp, extrudeSnapRef.current.point)
+          if (extrudeSnapRef.current) drawExtrudeSnapDot(p.vp, extrudeSnapRef.current.point, extrudeSnapRef.current.loops)
         }
       }
       extrudeAnimRef.current = requestAnimationFrame(frame)

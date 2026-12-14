@@ -721,14 +721,14 @@ function segmentLoopIntoPrimitives(loop, facePlane, opts = {}) {
   // the fragile case. Starting at a real corner means every curve is entered
   // and left from a known boundary. A loop with no sharp corner (a circle, a
   // slot) keeps its original start; the uneven-step guard below covers those.
-  let startIdx = 0, sharpest = 25 * Math.PI / 180
+  let startIdx = 0, sharpest = 25 * Math.PI / 180, startsAtCorner = false
   for (let i = 0; i < n; i++) {
     const p0 = deduped[(i + n - 1) % n], p1 = deduped[i], p2 = deduped[(i + 1) % n]
     const ax = p1.x - p0.x, ay = p1.y - p0.y, bx = p2.x - p1.x, by = p2.y - p1.y
     const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by)
     if (la < 1e-9 || lb < 1e-9) continue
     const turn = Math.acos(Math.max(-1, Math.min(1, (ax*bx + ay*by) / (la*lb))))
-    if (turn > sharpest) { sharpest = turn; startIdx = i }
+    if (turn > sharpest) { sharpest = turn; startIdx = i; startsAtCorner = true }
   }
   const pts = startIdx ? [...deduped.slice(startIdx), ...deduped.slice(0, startIdx)] : deduped
 
@@ -824,6 +824,16 @@ function segmentLoopIntoPrimitives(loop, facePlane, opts = {}) {
       return distToLine(p, a, b) < lineTol * stepLen
     }
     // mode === 'arc'
+    // A sharp turn ends the arc: where two curves meet at a corner (e.g. a face
+    // made of overlapping circles) the first few points of the next curve still
+    // sit near this circle, so the refit crept round the corner and produced a
+    // phantom oversized arc. Same 25° "real corner" test as the start pick above.
+    {
+      const b = run.pts[run.pts.length-1], a0 = run.pts[run.pts.length-2]
+      const ax = b.x-a0.x, ay = b.y-a0.y, bx = p.x-b.x, by = p.y-b.y
+      const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by)
+      if (la > 1e-9 && lb > 1e-9 && Math.acos(Math.max(-1, Math.min(1, (ax*bx + ay*by) / (la*lb)))) > 25 * Math.PI / 180) return false
+    }
     const fit = fitCircleLeastSquares(run.pts)
     if (!fit || !(fit.r > 1e-6)) return false
     const d = Math.hypot(p.x-fit.cx, p.y-fit.cy)
@@ -869,7 +879,9 @@ function segmentLoopIntoPrimitives(loop, facePlane, opts = {}) {
   // split by the arbitrary starting vertex — only when they ended up the
   // same mode (an unresolved seam between genuinely different features,
   // e.g. line-mode meeting arc-mode, is a real boundary, not a split).
-  if (runs.length > 1) {
+  // Never across a real corner: the walk began AT one, so the first and last
+  // runs are two different curves meeting there (overlapping-circle faces).
+  if (runs.length > 1 && !startsAtCorner) {
     const f = runs[0], l = runs[runs.length-1]
     if (f.mode && f.mode === l.mode) {
       f.pts = [...l.pts.slice(0, -1), ...f.pts]   // shared point at the seam, don't duplicate

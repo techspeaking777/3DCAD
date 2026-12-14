@@ -78,6 +78,7 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 - **Perpendicular (P)** mid-line (both apps, `togglePerp`): squares the NEXT segment off the last one (`perpSourceAt` = newest line ending at the start point, else the line it lies on), then the chain carries on with P off (`perpChainRef`). P before starting = the old one-line "square off a line".
 - **Shift guide-lock** (`alignLock`, honoured in `computeEnd`). **Finish line/spline**: Enter, double-click or right-click (a right-DRAG >5 px orbits instead, `rightDownRef`).
 - **Tracking points** clear when `sketchMode` ends.
+- **Face reference outline** (dashed, snappable, `segmentLoopIntoPrimitives` in FacePlane.js): a > 25° turn always ends an arc, and the first/last runs never merge when the walk starts at a corner (overlapping-circle faces made phantom arcs).
 - **Include Edge**: curved edges go through worker `edgeChain` (whole smooth chain sampled on the TRUE curve, then fitted once — per-piece fitting left kinks OCC can't fillet). Clicks ignored while busy.
 - **IMPORT** (File bar): STEP, or a `.trc` project — its visible top-level bodies come in as STEP bodies made from the file's snapshots (worker `snapshotsToStep`); no usable snapshot → "open and save it once". No feature tree comes along.
 - **DXF import** (both apps): centred on the origin (`centreDxfResult`), units from `$INSUNITS`, bulges → true arcs, SPLINE via de Boor, ELLIPSE sampled. In a 3D sketch imported entities get `planeTag()`.

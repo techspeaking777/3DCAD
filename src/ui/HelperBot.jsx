@@ -243,8 +243,10 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   // Lesson mode: the step's line and pointer replace the normal ones.
   const L = useLesson(lesson, info?.lesson)
   const lost = !!L.step?.sketch && !info?.lesson?.sketching   // a sketch step, but the sketch is gone
-  const lessonSay = L.step && (lost ? 'The sketch closed. Click EXTRUDE and pick the plane again — or press ◀ Back.' : L.step.say)
-  const lessonPt = L.step ? (lost ? 'ftool-extrude' : (L.step.point ?? null)) : lessonMenu ? 'learn' : undefined
+  // …so point back at the Feature tool the lesson last asked for.
+  const lostTool = lost ? (lesson.steps.slice(0, L.idx).reverse().find(st => typeof st.point === 'string' && st.point.startsWith('ftool-'))?.point || 'ftool-extrude') : null
+  const lessonSay = L.step && (lost ? `The sketch closed. Click ${lostTool.slice(6).toUpperCase()} and pick the plane again — or press ◀ Back.` : typeof L.step.say === 'function' ? L.step.say(info?.lesson || {}) : L.step.say)
+  const lessonPt = L.step ? (lost ? lostTool : (L.step.point ?? null)) : lessonMenu ? 'learn' : undefined
   const lessonPtRef = useRef(lessonPt)
   lessonPtRef.current = lessonPt
   const wrapRef = useRef(null)

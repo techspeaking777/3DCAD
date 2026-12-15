@@ -16673,6 +16673,15 @@ const App3D = forwardRef(function App3D(props, ref) {
                 textWords, textSize: textSizeMm,
                 bodies: solids.filter(b => !b.hidden).length, joinPicked: joinSel.length,
                 filletPicked: fillet3dSel.length, filletRadius: fillet3dRadiusInput,
+                // Where the face was clicked, and where the origin's axis meets the face, in
+                // this sketch's mm (a lesson can stand Bolt in the quarter that was clicked).
+                facePick: (sketchMode && activePlane?.worldToSketch && activePlane.point)
+                  ? (p => [pxToMm(p.x), pxToMm(p.y)])(activePlane.worldToSketch(activePlane.point)) : null,
+                // Height (mm) of the clicked face spot — kept through the depth step.
+                faceHeight: (fp => fp?.origin ? Math.round(pxToMm((fp.point || fp.origin).z) * 10) / 10 : null)(
+                  activePlane?.worldToSketch ? activePlane : extrudeState?.facePlane),
+                faceOrigin: (sketchMode && activePlane?.worldToSketch && activePlane.threePlane)
+                  ? (p => [pxToMm(p.x), pxToMm(p.y)])(activePlane.worldToSketch(activePlane.threePlane.projectPoint(new THREE.Vector3(), new THREE.Vector3()))) : null,
                 toScreen: (x, y) => {
                   const plane = activePlaneRef.current
                   if (!plane) return null

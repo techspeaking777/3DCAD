@@ -237,14 +237,14 @@ const CHEERS = {
   'move/copy': 'There it goes!',
 }
 
-function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLessonEnd }) {
+function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLessonEnd, lessonMenu }) {
   const infoRef = useRef(info)
   infoRef.current = info
   // Lesson mode: the step's line and pointer replace the normal ones.
   const L = useLesson(lesson, info?.lesson)
   const lost = !!L.step?.sketch && !info?.lesson?.sketching   // a sketch step, but the sketch is gone
   const lessonSay = L.step && (lost ? 'The sketch closed. Click EXTRUDE and pick the plane again — or press ◀ Back.' : L.step.say)
-  const lessonPt = L.step ? (lost ? 'ftool-extrude' : (L.step.point ?? null)) : undefined
+  const lessonPt = L.step ? (lost ? 'ftool-extrude' : (L.step.point ?? null)) : lessonMenu ? 'learn' : undefined
   const lessonPtRef = useRef(lessonPt)
   lessonPtRef.current = lessonPt
   const wrapRef = useRef(null)
@@ -314,8 +314,9 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
       p.above = p.right && p.x < 250   // no room on the left: bubble goes above him…
       p.under = p.above && p.y - 110 < barsBottom   // …or below him if above is under the bars
       if (p.under) p.above = false
+      p.low = !p.above && !p.under && p.y + 130 > box.height   // near the bottom: bubble rises from his feet
       const old = spotRef.current
-      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && old.under === p.under && !!old.flip === !!p.flip) return
+      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && old.under === p.under && old.low === p.low && !!old.flip === !!p.flip) return
       if (old && Math.hypot(old.x - p.x, old.y - p.y) > 12) {
         setWalking(true); clearTimeout(walkTimer.current); walkTimer.current = setTimeout(() => setWalking(false), 650)
       }
@@ -343,8 +344,9 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   else if (info?.sketching && info.closed && rib && !/\bcross(es|ing)\b/i.test(rib.hint || '')
     && !(isLoft(rib.op.toLowerCase())) && rib.el?.querySelector('[data-help="commit"]')) text = 'Shape\'s closed! Press ✓ Finish sketch, or pick another drawing tool to add more.'
   if (lessonSay) text = lessonSay
+  if (lessonMenu) text = 'Pick a lesson — I\'ll show you every click.'
   if (yay) text = CHEERS[lastOpRef.current] || 'Nice one!'
-  else if (!rib && featureCount === 0 && !lesson) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
+  else if (!rib && featureCount === 0 && !lesson && !lessonMenu) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
   const color = lesson ? '#FFC107' : rib?.color || '#FFC107'
   const navBtn = (label, onClick, title) => (
     <button key={label} title={title} onClick={onClick}
@@ -364,7 +366,7 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
           {text && !walking && (
             <div style={{
               position: 'absolute', width: 'max-content', maxWidth: 230,
-              ...(spot.above ? { bottom: SH + 8, left: 0 } : spot.under ? { top: SH + 8, left: 0 } : { top: -6, [spot.right ? 'right' : 'left']: SW + 10 }),
+              ...(spot.above ? { bottom: SH + 8, left: 0 } : spot.under ? { top: SH + 8, left: 0 } : { [spot.low ? 'bottom' : 'top']: spot.low ? 0 : -6, [spot.right ? 'right' : 'left']: SW + 10 }),
               background: '#fffdf4', color: '#141423', border: `2px solid ${color}`, borderRadius: 6,
               padding: '6px 22px 6px 9px', fontFamily: 'monospace', fontSize: 11.5, lineHeight: 1.4,
               boxShadow: '0 3px 10px rgba(0,0,0,0.35)',
@@ -374,10 +376,20 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
               {text}
               {lesson && <div style={{ display: 'flex', gap: 4, marginTop: 5 }}>
                 {L.idx > 0 && navBtn('◀ Back', L.back, 'Go back a step')}
-                {L.step?.final ? navBtn('✓ Finish', onLessonEnd, 'End the lesson')
+                {L.step?.final ? navBtn('✓ Finish', () => onLessonEnd(true), 'End the lesson')
                   : navBtn('Skip ▶', L.skip, 'Skip this step (if you have already done it)')}
               </div>}
-              <button title={lesson ? 'Quit the lesson' : 'Hide Bolt (turn him back on with HELPER)'} onClick={lesson ? onLessonEnd : onClose}
+              {lessonMenu && <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
+                {lessonMenu.lessons.map((l, i) => (
+                  <button key={l.id} onClick={() => lessonMenu.onPick(l)} title={`Start the ${l.title} lesson`}
+                    style={{ pointerEvents: 'auto', textAlign: 'left', border: '1px solid #c7910088', background: '#fff3cf', color: '#141423',
+                      borderRadius: 4, cursor: 'pointer', fontFamily: 'monospace', fontSize: 11.5, padding: '3px 8px' }}>
+                    {i + 1}. {l.title}{lessonMenu.done.includes(l.id) ? '  ✓' : ''}
+                  </button>
+                ))}
+              </div>}
+              <button title={lesson ? 'Quit the lesson' : lessonMenu ? 'Close the lesson list' : 'Hide Bolt (turn him back on with HELPER)'}
+                onClick={lesson ? () => onLessonEnd(false) : lessonMenu ? lessonMenu.onClose : onClose}
                 style={{ position: 'absolute', top: 2, right: 3, pointerEvents: 'auto', border: 'none', background: 'none',
                   cursor: 'pointer', color: '#8a8aa0', fontSize: 12, lineHeight: 1, padding: 2 }}>✕</button>
             </div>

@@ -54,7 +54,7 @@ import {
 } from './draw/ToolIcons.jsx'
 import { glowStroke, glowFill } from './draw/vectorTheme.js'
 import HelperBot, { boltIconUrl } from './ui/HelperBot.jsx'
-import keyTagLesson from './lessons/keyTag.js'
+import { LESSONS, lessonById } from './lessons/index.js'
 import { resamplePolyline, projectedProfilePlane, dedupePoints3d, smoothPoints3d } from './tools/sweepProject.js'
 
 // Vector-arcade icons for the six 3D solid-op sidebar tools (see
@@ -2184,15 +2184,30 @@ const App3D = forwardRef(function App3D(props, ref) {
   // on an empty file: with work on screen, LEARN reloads into a new file
   // (sessionStorage carries which lesson) — the same clean slate as NEW.
   const [lesson, setLesson] = useState(() => {
-    try { return sessionStorage.getItem('retrocad.lesson') === keyTagLesson.id ? keyTagLesson : null } catch { return null }
+    try { return lessonById(sessionStorage.getItem('retrocad.lesson')) } catch { return null }
   })
+  // LEARN opens a lesson list in Bolt's bubble; finished lessons get a ✓ (per computer).
+  const [lessonMenu, setLessonMenu] = useState(false)
+  const [lessonsDone, setLessonsDone] = useState(() => { try { return JSON.parse(localStorage.getItem('retrocad.lessonsDone') || '[]') } catch { return [] } })
+  function endLesson(finished) {
+    if (finished && lesson && !lessonsDone.includes(lesson.id)) {
+      const next = [...lessonsDone, lesson.id]
+      setLessonsDone(next)
+      try { localStorage.setItem('retrocad.lessonsDone', JSON.stringify(next)) } catch { /* private mode */ }
+    }
+    setLesson(null)
+  }
   useEffect(() => { try { sessionStorage.removeItem('retrocad.lesson') } catch { /* private mode */ } }, [])
-  useEffect(() => { if (lesson && !helperOn) setHelperOn(true) }, [lesson])   // eslint-disable-line react-hooks/exhaustive-deps
-  function startLesson() {
+  useEffect(() => { if ((lesson || lessonMenu) && !helperOn) setHelperOn(true) }, [lesson, lessonMenu])   // eslint-disable-line react-hooks/exhaustive-deps
+  function toggleLearn() {
     if (lesson) { setLesson(null); return }
-    if (features.length === 0 && solids.length === 0) { setLesson(keyTagLesson); return }
-    if (window.confirm('Start the Key tag lesson in a new file? Everything on screen is cleared — save first if you want to keep it.')) {
-      try { sessionStorage.setItem('retrocad.lesson', keyTagLesson.id) } catch { /* private mode */ }
+    setLessonMenu(m => !m)
+  }
+  function startLesson(l) {
+    setLessonMenu(false)
+    if (features.length === 0 && solids.length === 0) { setLesson(l); return }
+    if (window.confirm(`Start the ${l.title} lesson in a new file? Everything on screen is cleared — save first if you want to keep it.`)) {
+      try { sessionStorage.setItem('retrocad.lesson', l.id) } catch { /* private mode */ }
       window.location.reload()
     }
   }
@@ -16599,7 +16614,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                 letterSpacing:'0.06em'}}>X-RAY</span>
             </button>
             <button title={helperOn ? 'Hide Bolt the helper' : 'Show Bolt the helper — he walks you through each tool'}
-              onClick={()=>{ if (helperOn) setLesson(null); setHelperOn(!helperOn) }}
+              onClick={()=>{ if (helperOn) { setLesson(null); setLessonMenu(false) } setHelperOn(!helperOn) }}
               style={{...btnBase,background: helperOn ? '#FFC10722' : 'transparent',
                 outline: helperOn ? '2px solid #FFC107' : '1px solid #2a2a4a',
                 outlineOffset:'-2px',flexDirection:'column',gap:2,
@@ -16610,10 +16625,10 @@ const App3D = forwardRef(function App3D(props, ref) {
                 letterSpacing:'0.06em'}}>HELPER</span>
             </button>
             {(!sketchMode || lesson) && (
-              <button title={lesson ? 'Stop the lesson' : 'Learn: build a key tag step by step with Bolt'}
-                onClick={startLesson}
-                style={{...btnBase,background: lesson ? '#FFC10722' : 'transparent',
-                  outline: lesson ? '2px solid #FFC107' : '1px solid #2a2a4a',
+              <button data-help="learn" title={lesson ? 'Stop the lesson' : 'Learn: build something step by step with Bolt'}
+                onClick={toggleLearn}
+                style={{...btnBase,background: (lesson || lessonMenu) ? '#FFC10722' : 'transparent',
+                  outline: (lesson || lessonMenu) ? '2px solid #FFC107' : '1px solid #2a2a4a',
                   outlineOffset:'-2px',flexDirection:'column',gap:2,
                   width:'auto',padding:'0 8px',height:52}}>
                 <span style={{fontSize:20,lineHeight:'27px',color:'#FFC107'}}>🎓</span>
@@ -16646,7 +16661,8 @@ const App3D = forwardRef(function App3D(props, ref) {
           outlineOffset: '-3px',
         }}>
           {helperOn && <HelperBot viewportRef={viewport3dRef} featureCount={features.length} onClose={() => setHelperOn(false)}
-            lesson={lesson} onLessonEnd={() => setLesson(null)}
+            lesson={lesson} onLessonEnd={endLesson}
+            lessonMenu={lessonMenu && !lesson ? { lessons: LESSONS, done: lessonsDone, onPick: startLesson, onClose: () => setLessonMenu(false) } : null}
             info={{
               // What a lesson step's check reads (src/lessons/keyTag.js).
               lesson: lesson ? {
@@ -16656,6 +16672,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                 depthInput: extrudeState?.depthInput ?? '', joinBody: !!extrudeState?.joinBody,
                 textWords, textSize: textSizeMm,
                 bodies: solids.filter(b => !b.hidden).length, joinPicked: joinSel.length,
+                filletPicked: fillet3dSel.length, filletRadius: fillet3dRadiusInput,
                 toScreen: (x, y) => {
                   const plane = activePlaneRef.current
                   if (!plane) return null

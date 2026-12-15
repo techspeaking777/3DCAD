@@ -6,6 +6,7 @@
 //   'planes' | 'model' | 'field' | 'commit' (main steps bar) | 'tfield' (drawing
 //   tool bar), { tbtn: 'CENTRE' } / { btn: 'Join to body' } (a button by its
 //   text), or { at: [xMm, yMm] } (a spot in the sketch). May be a function of s.
+// glow: { at: [x, y, z] mm on the face to click, edge? } lights that face.
 // sketch: true = only makes sense inside the Extrude sketch.
 
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
@@ -56,7 +57,7 @@ export default {
 
     // ── the raised border ──
     { say: 'Now a raised border. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the TOP face of your tag.', point: 'model', done: s => s.sketching && s.onFace },
+    { say: 'Click the glowing TOP face of your tag.', point: 'model', glow: { at: [0, 0, 3] }, done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click INCLUDE EDGE (bottom of the drawing tools).', point: 'tool-includeedge', done: s => s.tool === 'includeedge' },
     { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it): the round end, both long sides and the short end.', point: 'model',
       done: s => s.closed && outlineCount(s) >= 4 },
@@ -68,7 +69,7 @@ export default {
 
     // ── your name ──
     { say: 'Last part — your name! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the flat floor in the MIDDLE, inside the border (not the border\'s top).', point: 'model', done: s => s.sketching && s.onFace },
+    { say: 'Click the glowing floor in the MIDDLE, inside the border (not the border\'s top).', point: 'model', glow: { at: [0, 0, 3] }, done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the TEXT tool.', point: 'tool-text', done: s => s.tool === 'text' },
     { sketch: true, say: 'Type your name in WORDS, and 10 in SIZE (8 for a long name).', point: 'tfield',
       done: s => !!s.textWords.trim() && s.textWords !== 'RETRO CAD' && parseFloat(s.textSize) <= 12 },

@@ -13625,7 +13625,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       // own their own solid), so removing it would leave the commit step with no
       // base to cut from. The base solid stays visible (still showing its prior cuts)
       // while the profile is re-sketched.
-      if (op !== 'cutout') {
+      if (op !== 'cutout' && op !== 'revolvecut') {   // revolve cuts don't own their body either
         // A grouped (multi-letter text) feature has several solids — hide all
         // of them, not just this one, so re-sketching doesn't leave stale old
         // letters floating alongside the fresh sketch.

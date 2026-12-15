@@ -11,6 +11,8 @@
 //            bottom (depth = that top's height − 5, so any order works)
 //   then a 2 mm fillet round the bottom edge, Export STL
 
+// A spot on the flat sketch plane in front of both upright planes (planes reach 75 mm).
+const FLAT_PLANE = [40, -40, 0]
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
 const len = l => Math.hypot(l.x2 - l.x1, l.y2 - l.y1)
 const real = a => (a || []).filter(e => !e.ghostRef)
@@ -92,7 +94,7 @@ export default {
   title: 'Pen pot',
   steps: [
     { say: 'Let\'s make a pen pot! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the flat sketch plane — the one lying down like a table top.', point: 'planes', done: s => s.sketching },
+    { say: 'Click the flat sketch plane — the one lying down like a table top.', point: 'planes', click: FLAT_PLANE, done: s => s.sketching },
 
     // ── the pot: Ø100, 100 tall ──
     { sketch: true, say: 'Click the CIRCLE tool.', point: 'tool-circle', done: s => s.tool === 'circle' && s.circleMode === 'circle' },

@@ -10,6 +10,8 @@
 // click: [x, y, z] mm = an orange arrow over the exact spot (sketch { at } spots get it too).
 // sketch: true = only makes sense inside the Extrude sketch.
 
+// A spot on the flat sketch plane in front of both upright planes (planes reach 75 mm).
+const FLAT_PLANE = [40, -40, 0]
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
 const len = l => Math.hypot(l.x2 - l.x1, l.y2 - l.y1)
 const real = a => (a || []).filter(e => !e.ghostRef)
@@ -29,7 +31,7 @@ export default {
   title: 'Key tag',
   steps: [
     { say: 'Let\'s make a key tag! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the flat sketch plane — the one lying down like a table top.', point: 'planes', done: s => s.sketching },
+    { say: 'Click the flat sketch plane — the one lying down like a table top.', point: 'planes', click: FLAT_PLANE, done: s => s.sketching },
 
     // ── the tag: a 70 × 20 rectangle with a round end ──
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
@@ -83,7 +85,10 @@ export default {
     // ── one body for printing (skips itself when Join to body already did it) ──
     { say: 'Make it ONE piece for printing: click JOIN, then + JOIN.', done: s => s.bodies <= 1 || s.tool === 'join3d',
       point: () => document.querySelector('[data-help="fly-join3d"]') ? 'fly-join3d' : 'ftool-join3d' },
-    { say: 'Click every part — the tag and each letter — then press ✓ Join.', point: s => s.joinPicked >= 2 ? 'commit' : 'model',
+    // The tag (its border top) glows and gets the arrow; the letters are wherever the student put them.
+    { say: 'Click the glowing tag, then each letter of your name, then press ✓ Join.', point: s => s.joinPicked >= 2 ? 'commit' : 'model',
+      glow: s => s.joinPicked >= 1 ? null : { at: [0, -9, 6] },
+      click: s => s.joinPicked >= 1 ? null : [0, -9, 6],
       done: s => s.bodies <= 1 },
 
     // ── print it ──

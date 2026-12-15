@@ -15,6 +15,8 @@
 // click: [x,y,z] mm = the orange arrow over the exact spot (world spots, so
 // they hold in face sketches too — provided the face was picked by the right edge).
 
+// A spot on the flat sketch plane in front of both upright planes (planes reach 75 mm).
+const FLAT_PLANE = [40, -40, 0]
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
 const len = l => Math.hypot(l.x2 - l.x1, l.y2 - l.y1)
 const real = a => (a || []).filter(e => !e.ghostRef)
@@ -34,7 +36,7 @@ export default {
   title: 'Glasses holder',
   steps: [
     { say: 'Let\'s make a glasses holder! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the flat sketch plane — the one lying down like a table top.', point: 'planes', done: s => s.sketching },
+    { say: 'Click the flat sketch plane — the one lying down like a table top.', point: 'planes', click: FLAT_PLANE, done: s => s.sketching },
 
     // ── the base: 100 × 50, 3 thick ──
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
@@ -50,7 +52,7 @@ export default {
     { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it).', point: 'model',
       done: s => s.closed && outlineCount(s) >= 4 },
     { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
-    { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model',
+    { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -25, 0],
       done: (s, s0) => outlineCount(s0) > 0 && outlineCount(s) >= 2 * outlineCount(s0) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(3, true), done: grew },
@@ -109,7 +111,10 @@ export default {
     // ── one body, then soften the rib ──
     { say: 'Make it ONE piece: click JOIN, then + JOIN.', done: s => s.bodies <= 1 || s.tool === 'join3d',
       point: () => document.querySelector('[data-help="fly-join3d"]') ? 'fly-join3d' : 'ftool-join3d' },
-    { say: 'Click the base and the post, then press ✓ Join.', point: s => s.joinPicked >= 2 ? 'commit' : 'model',
+    // Glow both; the arrow shows the base first, then the post.
+    { say: 'Click the glowing base, then the glowing post, then press ✓ Join.', point: s => s.joinPicked >= 2 ? 'commit' : 'model',
+      glow: s => s.joinPicked >= 2 ? null : { at: [[0, -20, 0], [0, -7.5, 40]] },
+      click: s => s.joinPicked >= 2 ? null : s.joinPicked === 1 ? [0, -7.5, 40] : [0, -20, 0],
       done: s => s.bodies <= 1 },
     { say: 'Round off the rib. Click FILLET.', point: 'ftool-fillet3d', done: s => s.tool === 'fillet3d' },
     { say: 'Click the glowing FRONT face of the rib — all its edges light up. Type 2 in RADIUS, then press Enter.',

@@ -24,6 +24,9 @@ const outline = s => lines(s).length + real(s.arcs).length + real(s.splines).len
 const depthPoint = mm => s => String(s.depthInput).trim() !== String(typeof mm === 'function' ? mm(s) : mm) ? 'field' : 'commit'
 // A pocket leaves a 5 mm floor: depth = the height of the top that was clicked − 5.
 const pocketDepth = s => s.faceHeight ? Math.round(s.faceHeight - 5) : 0
+// Glow candidates: the middle of each quarter at the given heights (only real faces light up).
+const QUARTERS = [[25, 25], [-25, 25], [-25, -25], [25, -25]]
+const quarterTops = (...heights) => ({ at: heights.flatMap(h => QUARTERS.map(([x, y]) => [x, y, h])) })
 const toolOr = (t, then) => s => s.tool !== t ? `tool-${t}` : then
 // The middle of the quarter the face was clicked in (Bolt points there).
 const pickedQuarter = s => {
@@ -38,8 +41,8 @@ const stepCut = (mm, first) => [
   // Later cuts: the click picks the quarter (Bolt stands there in the sketch);
   // its middle is nearer a straight edge than the curve, so the frame lines up
   // with the quarters.
-  { say: first ? 'Click the TOP of the pot.' : 'Click the middle of the FULL-HEIGHT quarter right next to the newest step.',
-    point: 'model', done: s => s.sketching && s.onFace },
+  { say: first ? 'Click the glowing TOP of the pot.' : 'Click the middle of the glowing FULL-HEIGHT quarter right next to the newest step.',
+    point: 'model', glow: first ? { at: [0, 0, 100] } : quarterTops(100), done: s => s.sketching && s.onFace },
   ...(first ? [
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click RECT — a rectangle drawn from one corner.', point: { tbtn: 'RECT' }, done: s => s.lineMode === 'rect' },
@@ -58,7 +61,8 @@ const stepCut = (mm, first) => [
 // One pocket: copy a quarter's top edges, offset 3 mm in, delete the outside.
 const pocket = first => [
   { say: first ? `Now hollow out each quarter. Click CUTOUT.` : `Next pocket. Click CUTOUT.`, point: 'ftool-cutout', done: s => s.extrudeTool === 'cutout' },
-  { say: first ? 'Click the top of one quarter.' : 'Click the top of a quarter with no pocket yet.', point: 'model', done: s => s.sketching && s.onFace },
+  { say: first ? 'Click the glowing top of one quarter.' : 'Click the glowing top of a quarter with no pocket yet.', point: 'model',
+    glow: quarterTops(100, 80, 60, 40), done: s => s.sketching && s.onFace },
   { sketch: true, say: first
       ? 'Click INCLUDE EDGE, then every edge round this top — 2 straight, 1 curved (each lights up when the mouse is on it).'
       : 'INCLUDE EDGE, then every edge round its top.',
@@ -104,7 +108,7 @@ export default {
 
     // ── round the bottom edge ──
     { say: 'Round off the bottom. Click FILLET.', point: 'ftool-fillet3d', done: s => s.tool === 'fillet3d' },
-    { say: 'Hold the RIGHT mouse button and drag UP until you can see the bottom. Click the bottom face — it rounds its edge.', point: 'model', done: s => s.filletPicked >= 1 },
+    { say: 'Hold the RIGHT mouse button and drag UP until you can see the bottom. Click the glowing bottom face — it rounds its edge.', point: 'model', glow: { at: [0, 0, 0] }, done: s => s.filletPicked >= 1 },
     { say: 'Type 2 in RADIUS, then press Enter.', point: s => String(s.filletRadius).trim() !== '2' ? 'field' : 'commit', done: grew },
 
     // ── print it ──

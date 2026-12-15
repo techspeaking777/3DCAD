@@ -597,22 +597,10 @@ function extractFaceBoundaryLoops3D(hit, normal, epsilon=0.05) {
   return loops
 }
 
-// Classifies a boundary loop as circular if every point sits within
-// `tolerance` (relative to the fitted radius) of a common centroid — true
-// for a tessellated OCC circular edge (a many-sided regular polygon), false
-// for a real straight-edged N-gon face (whose vertex-to-centroid distances
-// vary far more than that).
-//
-// minPoints is low (5) because this app's render/reference mesh is
-// tessellated coarsely — cadWorker.js's shape.mesh() uses angularTolerance:
-// 30°, so a real circular edge produces as few as ~6 boundary segments, not
-// the dozens a finer mesh would give. That means this test genuinely cannot
-// distinguish a coarsely-tessellated circle from a real, perfectly regular
-// hand-drawn hexagon of the same segment count — both have vertices
-// equidistant from their centroid by definition. Biased toward catching
-// every circle (the common case: bosses, holes, shafts) at the cost of an
-// occasional false-positive center snap on a deliberately regular polygon
-// face (rare, and a harmless extra snap point even when it happens).
+// Classifies a boundary loop as circular (fitCircleIfRound, below): every
+// point within `tolerance` of a common centroid AND no turn sharper than the
+// mesh's 30° angular tolerance — a regular polygon (hexagon nut) passes the
+// first test but not the second, so it stays straight lines.
 // Centroid + average-radius circle fit — no tolerance check, just the raw
 // fit. Only valid for a point set with reasonably full, symmetric coverage
 // around the true circle (errors average out) — that's true for a WHOLE
@@ -664,6 +652,17 @@ function fitCircleIfRound(loop, facePlane, tolerance = 0.03, minPoints = 5) {
   const pts = loop.map(p => facePlane.worldToSketch(p))
   const { cx, cy, r, dists } = fitCircleCentroid(pts)
   if (dists.some(d => Math.abs(d-r)/r > tolerance)) return null
+  // A regular polygon's corners sit on a circle too (a hexagon nut face became a
+  // dashed circle). The mesh (angularTolerance 30°) never turns more than 30°
+  // between chords of a real circle, so a sharper turn means real corners.
+  const n = pts.length
+  for (let i = 0; i < n; i++) {
+    const a = pts[(i + n - 1) % n], b = pts[i], c = pts[(i + 1) % n]
+    const ax = b.x - a.x, ay = b.y - a.y, bx = c.x - b.x, by = c.y - b.y
+    const la = Math.hypot(ax, ay), lb = Math.hypot(bx, by)
+    if (la < 1e-9 || lb < 1e-9) continue
+    if (Math.acos(Math.max(-1, Math.min(1, (ax*bx + ay*by) / (la*lb)))) > 36 * Math.PI / 180) return null
+  }
   return { cx, cy, r }
 }
 

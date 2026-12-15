@@ -12,6 +12,8 @@
 //          the face must be picked by its FRONT edge so the slot runs left–right
 //   rib    14 wide, 43 to its R7 round top, 10 out from the post
 //   then Join, a 2 mm fillet round the rib, Export STL
+// click: [x,y,z] mm = the orange arrow over the exact spot (world spots, so
+// they hold in face sketches too — provided the face was picked by the right edge).
 
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
 const len = l => Math.hypot(l.x2 - l.x1, l.y2 - l.y1)
@@ -43,7 +45,7 @@ export default {
 
     // ── the rim round the tray ──
     { say: 'Now a rim round the edge. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the TOP face of the base (it\'s glowing).', point: 'model', glow: { at: [0, 0, 0] }, done: s => s.sketching && s.onFace },
+    { say: 'Click the TOP face of the base (it\'s glowing).', point: 'model', glow: { at: [0, 0, 0] }, click: [0, 0, 0], done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click INCLUDE EDGE (bottom of the drawing tools).', point: 'tool-includeedge', done: s => s.tool === 'includeedge' },
     { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it).', point: 'model',
       done: s => s.closed && outlineCount(s) >= 4 },
@@ -56,16 +58,16 @@ export default {
     // ── the post: 25 × 25, 60 tall, in the middle of the base ──
     { say: 'Now the post that holds the glasses. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
     { say: 'Click the glowing TOP of the base, near the FRONT edge lit in orange.', point: 'model',
-      glow: { at: [0, -20, 0], edge: [[-48, -23, 0], [48, -23, 0]] }, done: s => s.sketching && s.onFace },
+      glow: { at: [0, -20, 0], edge: [[-48, -23, 0], [48, -23, 0]] }, click: [0, -18, 0], done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click LINE for plain lines.', point: { tbtn: 'LINE' }, done: s => s.lineMode === 'line' },
     { sketch: true, say: 'Click the MIDDLE of the bottom edge (it snaps there). Type 28, press Tab, type 90, press Enter, then click. This guide line finds the post\'s middle.',
-      point: 'model', done: s => count(s, 56) >= 1 },
+      point: 'model', click: [0, -23, 0], done: s => count(s, 56) >= 1 },
     { sketch: true, say: 'Click CENTRE.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
-    { sketch: true, say: 'Click the TOP end of the guide line. Type 25, press Tab, type 25, press Enter.', point: 'model',
+    { sketch: true, say: 'Click the TOP end of the guide line. Type 25, press Tab, type 25, press Enter.', point: 'model', click: [0, 5, 0],
       done: s => count(s, 50) >= 4 },
     { sketch: true, say: 'Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
-    { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: 'model', done: s => count(s, 56) === 0 },
+    { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: 'model', click: [0, -15, 0], done: s => count(s, 56) === 0 },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 60 in DEPTH (it should rise UP), click Join to body, then press ✓ Apply.', point: depthPoint(60, true), done: grew },
 
@@ -73,10 +75,10 @@ export default {
     { say: 'Cut a slot in the top for the glasses arm. Click CUTOUT.', point: 'ftool-cutout', done: s => s.extrudeTool === 'cutout' },
     { say: 'Click the glowing TOP of the post, near the FRONT edge lit in orange. The orange arrow must sit on that edge — it sets which way the slot runs. Wrong edge? Press Tab before you click.',
       glow: { at: [0, 5, 60], edge: [[-12.5, -7.5, 60], [12.5, -7.5, 60]] },
-      point: 'model', done: s => s.sketching && s.onFace },
+      click: [0, -4, 60], point: 'model', done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click RECT — a rectangle drawn from one corner.', point: { tbtn: 'RECT' }, done: s => s.lineMode === 'rect' },
-    { sketch: true, say: 'Click the MIDDLE of the post\'s LEFT edge (it snaps there). Type 25, press Tab, type 5, press Enter, then click inside the post.', point: 'model',
+    { sketch: true, say: 'Click the MIDDLE of the post\'s LEFT edge (it snaps there). Type 25, press Tab, type 5, press Enter, then click inside the post.', point: 'model', click: [-12.5, 5, 60],
       done: s => rect(s, 50, 10) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 10 in DEPTH, then press ✓ Apply.', point: depthPoint(10, false), done: grew },
@@ -84,22 +86,22 @@ export default {
     // ── the rounded rib on the front of the post ──
     { say: 'Now a rounded rib on the post. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
     { say: 'Click the glowing FRONT face of the post, near its BOTTOM edge (lit in orange).', point: 'model',
-      glow: { at: [0, -7.5, 10], edge: [[-12.5, -7.5, 0], [12.5, -7.5, 0]] }, done: s => s.sketching && s.onFace },
+      glow: { at: [0, -7.5, 10], edge: [[-12.5, -7.5, 0], [12.5, -7.5, 0]] }, click: [0, -7.5, 4], done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click LINE for plain lines.', point: { tbtn: 'LINE' }, done: s => s.lineMode === 'line' },
-    { sketch: true, say: 'Click the MIDDLE of the bottom edge. Type 43, press Tab, type 90, press Enter, then click. Another guide line!', point: 'model',
+    { sketch: true, say: 'Click the MIDDLE of the bottom edge. Type 43, press Tab, type 90, press Enter, then click. Another guide line!', point: 'model', click: [0, -7.5, 0],
       done: s => count(s, 86) >= 1 },
     { sketch: true, say: 'Click CENTRE.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
-    { sketch: true, say: 'Click the MIDDLE of the guide line. Type 14, press Tab, type 43, press Enter.', point: 'model',
+    { sketch: true, say: 'Click the MIDDLE of the guide line. Type 14, press Tab, type 43, press Enter.', point: 'model', click: [0, -7.5, 21.5],
       done: s => count(s, 28) >= 2 && count(s, 86) >= 3 },
     { sketch: true, say: 'Click the CIRCLE tool.', point: 'tool-circle', done: s => s.tool === 'circle' && s.circleMode === 'circle' },
-    { sketch: true, say: 'Click the TOP end of the guide line. Type 7, press Enter, then click to place it.', point: 'model', done: s => !!circleR(s, 14) },
+    { sketch: true, say: 'Click the TOP end of the guide line. Type 7, press Enter, then click to place it.', point: 'model', click: [0, -7.5, 43], done: s => !!circleR(s, 14) },
     { sketch: true, say: 'Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
-    { sketch: true, say: 'Click the guide line (up the middle) to delete it.', point: 'model', done: s => count(s, 86) <= 2 },
+    { sketch: true, say: 'Click the guide line (up the middle) to delete it.', point: 'model', click: [0, -7.5, 25], done: s => count(s, 86) <= 2 },
     { sketch: true, say: 'Click TRIM.', point: 'tool-trim', done: s => s.tool === 'trim' },
-    { sketch: true, say: 'Click the half of the circle INSIDE the rectangle to cut it away.', point: 'model',
+    { sketch: true, say: 'Click the half of the circle INSIDE the rectangle to cut it away.', point: 'model', click: [0, -7.5, 36],
       done: s => !!arcR(s, 14) && !circleR(s, 14) },
-    { sketch: true, say: 'Now click the straight top line under the arc to cut that away too.', point: 'model',
+    { sketch: true, say: 'Now click the straight top line under the arc to cut that away too.', point: 'model', click: [3.5, -7.5, 43],
       done: s => { const a = arcR(s, 14); return !!a && !lines(s).some(l => near(len(l), 28) && near(l.y1, a.cy, 2) && near(l.y2, a.cy, 2)) } },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 10 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(10, true), done: grew },
@@ -111,6 +113,7 @@ export default {
       done: s => s.bodies <= 1 },
     { say: 'Round off the rib. Click FILLET.', point: 'ftool-fillet3d', done: s => s.tool === 'fillet3d' },
     { say: 'Click the FRONT face of the rib — all its edges light up. Type 2 in RADIUS, then press Enter.',
+      click: s => !s.filletPicked ? [0, -17.5, 20] : null,
       point: s => !s.filletPicked ? 'model' : String(s.filletRadius).trim() !== '2' ? 'field' : 'commit', done: grew },
 
     // ── print it ──

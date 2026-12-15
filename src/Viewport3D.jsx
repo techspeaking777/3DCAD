@@ -423,6 +423,10 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
   const hoveredFaceRef   = useRef(null)  // { mesh, origMat }
   // Lesson face glow (Bolt): { spec, key, group } — see setLessonGlow.
   const lessonGlowRef    = useRef({ spec: null, key: '', group: null })
+  // Lesson click arrow: { at:[x,y,z] mm } or { screen: () => {x,y} } (sketch spots).
+  const lessonArrowRef   = useRef(null)
+  const lessonArrowElRef = useRef(null)
+  const mouseLocalRef    = useRef(null)
   const smoothedFaceHoverRef = useRef(false)  // the face under the cursor is on a smoothed body
   const sketchArmedRef   = useRef(false)
   const mirrorPlanePickArmedRef = useRef(false)
@@ -737,10 +741,29 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       G.group.traverse(o => { if (o.userData.pulse) o.material.opacity = 0.18 + 0.3 * k })
     }
 
+    // The bouncing arrow over the spot to click; steps aside once the cursor is on the spot.
+    const syncLessonArrow = now => {
+      const el = lessonArrowElRef.current; if (!el) return
+      const spec = lessonArrowRef.current, cam = stateRef.current?.camera
+      let p = null
+      if (spec?.screen) p = spec.screen()
+      else if (spec?.at && cam) {
+        const v = new THREE.Vector3(...spec.at).multiplyScalar(LGLOW).project(cam)
+        const r = mountRef.current?.getBoundingClientRect()
+        if (r && v.z < 1) p = { x: (v.x + 1) / 2 * r.width, y: (-v.y + 1) / 2 * r.height }
+      }
+      const m = mouseLocalRef.current
+      if (!p || !isFinite(p.x) || !isFinite(p.y) || (m && Math.hypot(m.x - p.x, m.y - p.y) < 14)) { el.style.display = 'none'; return }
+      const bob = 7 * (0.5 + 0.5 * Math.sin((now || 0) / 180))
+      el.style.display = 'block'
+      el.style.transform = `translate(${p.x - 13}px, ${p.y - 40 - bob}px)`
+    }
+
     let animId
     function animate(now) {
       animId = requestAnimationFrame(animate)
       syncLessonGlow(now)
+      syncLessonArrow(now)
 
       // Draw face hover highlight on overlay (only when NOT in sketch mode)
       const hf = hoveredFaceRef.current
@@ -2125,6 +2148,8 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
      * lights that face (pale green, pulsing) and draws the edge orange; null clears.
      */
     setLessonGlow(spec) { lessonGlowRef.current.spec = spec || null },
+    /** Lesson click arrow: { at:[x,y,z] mm } or { screen: () => ({x,y}) } (viewport px); null hides it. */
+    setLessonArrow(spec) { lessonArrowRef.current = spec || null },
 
     /** Bounding box of a solid in mm: {min:[x,y,z], max:[x,y,z]}, or null. */
     getSolidBoundsMm(solidId) {
@@ -2870,7 +2895,14 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       onMouseMove={handleMouseMoveInternal}
       onMouseDown={e => { if (!cameraMoving()) onMouseDown?.(e) }}
       onMouseUp={onMouseUp}
+      onPointerMove={e => { const r = mountRef.current?.getBoundingClientRect(); if (r) mouseLocalRef.current = { x: e.clientX - r.left, y: e.clientY - r.top } }}
+      onPointerLeave={() => { mouseLocalRef.current = null }}
     >
+      <div ref={lessonArrowElRef} style={{ position:'absolute', top:0, left:0, display:'none', pointerEvents:'none', zIndex:12 }}>
+        <svg width="26" height="38" viewBox="0 0 26 38">
+          <path d="M8 1 H18 V21 H25 L13 37 L1 21 H8 Z" fill="#FF9800" stroke="#1b1b1b" strokeWidth="2" strokeLinejoin="round" />
+        </svg>
+      </div>
       <canvas
         ref={overlayRef}
         width={width}

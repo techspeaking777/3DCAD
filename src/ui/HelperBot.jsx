@@ -256,6 +256,17 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
     viewportRef?.current?.setLessonGlow?.(glowKey === 'null' ? null : JSON.parse(glowKey))
   }, [glowKey, viewportRef])
   useEffect(() => () => viewportRef?.current?.setLessonGlow?.(null), [viewportRef])
+  // A bouncing arrow over the exact spot to click: step `click: [x,y,z]` mm (may be a function of s), else a sketch spot `point: {at:[x,y]}`.
+  const ptSpec = typeof lessonPt === 'function' ? lessonPt(info?.lesson) : lessonPt
+  const sketchSpot = L.step && !lost && info?.lesson?.sketching && ptSpec?.at ? ptSpec.at : null
+  const click = L.step && !lost ? (typeof L.step.click === 'function' ? L.step.click(info?.lesson || {}) : L.step.click) || null : null
+  const arrowKey = JSON.stringify(click ? { at: click } : sketchSpot ? { sketch: sketchSpot } : null)
+  useEffect(() => {
+    const a = JSON.parse(arrowKey)
+    viewportRef?.current?.setLessonArrow?.(!a ? null : a.at ? a
+      : { screen: () => infoRef.current?.lesson?.toScreen?.(a.sketch[0] * 2, a.sketch[1] * 2) || null })
+  }, [arrowKey, viewportRef])
+  useEffect(() => () => viewportRef?.current?.setLessonArrow?.(null), [viewportRef])
   const wrapRef = useRef(null)
   const [rib, setRib] = useState(null)
   const lastOpRef = useRef(null)   // the tool that just finished, for the celebration line

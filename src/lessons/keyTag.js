@@ -7,6 +7,7 @@
 //   tool bar), { tbtn: 'CENTRE' } / { btn: 'Join to body' } (a button by its
 //   text), or { at: [xMm, yMm] } (a spot in the sketch). May be a function of s.
 // glow: { at: [x, y, z] mm on the face to click, edge? } lights that face.
+// click: [x, y, z] mm = an orange arrow over the exact spot (sketch { at } spots get it too).
 // sketch: true = only makes sense inside the Extrude sketch.
 
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
@@ -57,23 +58,24 @@ export default {
 
     // ── the raised border ──
     { say: 'Now a raised border. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the glowing TOP face of your tag.', point: 'model', glow: { at: [0, 0, 3] }, done: s => s.sketching && s.onFace },
+    { say: 'Click the glowing TOP face of your tag.', point: 'model', glow: { at: [0, 0, 3] }, click: [0, 0, 3], done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click INCLUDE EDGE (bottom of the drawing tools).', point: 'tool-includeedge', done: s => s.tool === 'includeedge' },
     { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it): the round end, both long sides and the short end.', point: 'model',
       done: s => s.closed && outlineCount(s) >= 4 },
     { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
-    { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model',
+    { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -10, 3],
       done: (s, s0) => outlineCount(s0) > 0 && outlineCount(s) >= 2 * outlineCount(s0) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(3, true), done: grew },
 
     // ── your name ──
     { say: 'Last part — your name! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the glowing floor in the MIDDLE, inside the border (not the border\'s top).', point: 'model', glow: { at: [0, 0, 3] }, done: s => s.sketching && s.onFace },
+    // Picked near the FRONT edge so the name reads left to right in the home view.
+    { say: 'Click the glowing floor inside the border, near its FRONT side (not the border\'s top).', point: 'model', glow: { at: [0, 0, 3] }, click: [0, -4, 3], done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the TEXT tool.', point: 'tool-text', done: s => s.tool === 'text' },
     { sketch: true, say: 'Type your name in WORDS, and 10 in SIZE (8 for a long name).', point: 'tfield',
       done: s => !!s.textWords.trim() && s.textWords !== 'RETRO CAD' && parseFloat(s.textSize) <= 12 },
-    { sketch: true, say: 'Click inside the border near the SQUARE end, low down — that\'s where your name starts (its bottom-left).', point: 'model',
+    { sketch: true, say: 'Click just right of the key ring hole, low down — that\'s where your name starts (its bottom-left).', point: 'model', click: [-30, -5, 3],
       done: s => real(s.splines).some(sp => sp.textId) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 2 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(2, true), done: grew },

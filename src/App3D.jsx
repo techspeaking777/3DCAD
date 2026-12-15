@@ -16680,6 +16680,9 @@ const App3D = forwardRef(function App3D(props, ref) {
                 // Height (mm) of the clicked face spot — kept through the depth step.
                 faceHeight: (fp => fp?.origin ? Math.round(pxToMm((fp.point || fp.origin).z) * 10) / 10 : null)(
                   activePlane?.worldToSketch ? activePlane : extrudeState?.facePlane),
+                // The clicked face spot in world mm (z up), while sketching on a face.
+                facePoint: (sketchMode && activePlane?.worldToSketch && activePlane.point)
+                  ? [pxToMm(activePlane.point.x), pxToMm(activePlane.point.y), pxToMm(activePlane.point.z)] : null,
                 faceOrigin: (sketchMode && activePlane?.worldToSketch && activePlane.threePlane)
                   ? (p => [pxToMm(p.x), pxToMm(p.y)])(activePlane.worldToSketch(activePlane.threePlane.projectPoint(new THREE.Vector3(), new THREE.Vector3()))) : null,
                 toScreen: (x, y) => {

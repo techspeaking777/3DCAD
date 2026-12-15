@@ -194,7 +194,8 @@ function boltLine(rib, hasBody, info) {
 function lessonPlace(spec, rib, toolRib, box, viewport, below, atPlanes, atModel, toScreen) {
   if (!spec) return null
   if (spec === 'planes') return atPlanes()
-  if (spec === 'model') return atModel()
+  // An arrow on the model: stand under it, arm up (his bubble then never covers it).
+  if (spec === 'model') { const p = viewport?.lessonArrowAt?.(); return p ? { x: p.x - 14.5 * PX, y: p.y + 34, pose: 'up' } : atModel() }
   let el
   if (spec === 'field' || spec === 'commit') el = rib?.el?.querySelector(`[data-help="${spec}"]`)
   else if (spec === 'tfield') el = [...(toolRib?.el?.querySelectorAll('[data-help="field"]') || [])].find(f => f.querySelector('input'))
@@ -211,6 +212,30 @@ function lessonPlace(spec, rib, toolRib, box, viewport, below, atPlanes, atModel
   // A Feature / Drawing tool button left of the view: stand at the left edge pointing at it.
   if (r.right <= box.left + 4) return { x: 6, y: r.top + r.height / 2 - box.top - SH / 2 + 4, pose: 'side', flip: true }
   return below(el)
+}
+
+// `click: { edges: [[x,y,z] mm edge middles…], gone? }` — Include Edge steps: the arrow sits on the first
+// edge not yet copied into the sketch (gone: the first copy still there, for Delete). "Copied" =
+// an includedEdge line / arc / circle / spline passes within 10 px of that edge's middle on screen.
+function nextEdgeSpot(a, vp, ls) {
+  if (!vp?.worldToScreen || !ls?.toScreen) return null
+  const segs = []
+  const add = pts => { for (let i = 1; i < pts.length; i++) if (pts[i - 1] && pts[i]) segs.push([pts[i - 1], pts[i]]) }
+  const real = arr => (arr || []).filter(e => e.includedEdge && !e.ghostRef)
+  for (const l of real(ls.lines)) add([ls.toScreen(l.x1, l.y1), ls.toScreen(l.x2, l.y2)])
+  // Arcs and circles: the whole circle (near enough to tell which edge it came from).
+  for (const c of [...real(ls.arcs), ...real(ls.circles)]) add(Array.from({ length: 33 }, (_, i) => ls.toScreen(c.cx + c.r * Math.cos(i * Math.PI / 16), c.cy + c.r * Math.sin(i * Math.PI / 16))))
+  for (const sp of real(ls.splines)) add((sp.points || []).map(q => ls.toScreen(q.x, q.y)))
+  const near = (p, [u, v]) => {
+    const dx = v.x - u.x, dy = v.y - u.y, L = dx * dx + dy * dy
+    const t = L ? Math.max(0, Math.min(1, ((p.x - u.x) * dx + (p.y - u.y) * dy) / L)) : 0
+    return Math.hypot(p.x - u.x - t * dx, p.y - u.y - t * dy) < 10
+  }
+  for (const e of a.edges) {
+    const p = vp.worldToScreen(e[0] * 2, e[1] * 2, e[2] * 2)
+    if (p && segs.some(sg => near(p, sg)) === !!a.gone) return p
+  }
+  return null
 }
 
 // Runs a lesson: the step moves on when its check passes. `info` = App3D's lesson snapshot.
@@ -263,7 +288,9 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   const arrowKey = JSON.stringify(click ? (Array.isArray(click) ? { at: click } : click) : sketchSpot ? { sketch: sketchSpot } : null)
   useEffect(() => {
     const a = JSON.parse(arrowKey)
-    viewportRef?.current?.setLessonArrow?.(!a ? null : !a.sketch ? a
+    viewportRef?.current?.setLessonArrow?.(!a ? null
+      : a.edges ? { screen: () => nextEdgeSpot(a, viewportRef?.current, infoRef.current?.lesson) }
+      : !a.sketch ? a
       : { screen: () => infoRef.current?.lesson?.toScreen?.(a.sketch[0] * 2, a.sketch[1] * 2) || null })
   }, [arrowKey, viewportRef])
   useEffect(() => () => viewportRef?.current?.setLessonArrow?.(null), [viewportRef])

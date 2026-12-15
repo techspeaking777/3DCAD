@@ -50,6 +50,7 @@ export default {
     { say: 'Click the TOP face of the base (it\'s glowing).', point: 'model', glow: { at: [0, 0, 0] }, click: [0, 0, 0], done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click INCLUDE EDGE (bottom of the drawing tools).', point: 'tool-includeedge', done: s => s.tool === 'includeedge' },
     { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it).', point: 'model',
+      click: { edges: [[0, -25, 0], [50, 0, 0], [0, 25, 0], [-50, 0, 0]] },   // arrow on the next edge to copy
       done: s => s.closed && outlineCount(s) >= 4 },
     { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
     { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -25, 0],

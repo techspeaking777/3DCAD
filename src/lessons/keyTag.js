@@ -63,6 +63,7 @@ export default {
     { say: 'Click the glowing TOP face of your tag.', point: 'model', glow: { at: [0, 0, 3] }, click: [0, 0, 3], done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click INCLUDE EDGE (bottom of the drawing tools).', point: 'tool-includeedge', done: s => s.tool === 'includeedge' },
     { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it): the round end, both long sides and the short end.', point: 'model',
+      click: { edges: [[0, -10, 3], [35, 0, 3], [0, 10, 3], [-45, 0, 3]] },   // arrow on the next edge to copy
       done: s => s.closed && outlineCount(s) >= 4 },
     { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
     { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -10, 3],

@@ -426,6 +426,7 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
   // Lesson click arrow: { at:[x,y,z] mm } or { screen: () => {x,y} } (sketch spots).
   const lessonArrowRef   = useRef(null)
   const lessonArrowElRef = useRef(null)
+  const lessonArrowAtRef = useRef(null)   // its spot on screen (viewport px), or null — Bolt stands under it
   const mouseLocalRef    = useRef(null)
   const smoothedFaceHoverRef = useRef(false)  // the face under the cursor is on a smoothed body
   const sketchArmedRef   = useRef(false)
@@ -778,8 +779,10 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
         const r = mountRef.current?.getBoundingClientRect()
         if (v && r && v.z < 1) p = { x: (v.x + 1) / 2 * r.width, y: (-v.y + 1) / 2 * r.height }
       }
+      const ok = p && isFinite(p.x) && isFinite(p.y)
+      lessonArrowAtRef.current = ok ? { x: p.x, y: p.y } : null
       const m = mouseLocalRef.current
-      if (!p || !isFinite(p.x) || !isFinite(p.y) || (m && Math.hypot(m.x - p.x, m.y - p.y) < 14)) { el.style.display = 'none'; return }
+      if (!ok || (m && Math.hypot(m.x - p.x, m.y - p.y) < 14)) { el.style.display = 'none'; return }
       const bob = 7 * (0.5 + 0.5 * Math.sin((now || 0) / 180))
       el.style.display = 'block'
       el.style.transform = `translate(${p.x - 13}px, ${p.y - 40 - bob}px)`
@@ -2175,7 +2178,9 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
      */
     setLessonGlow(spec) { lessonGlowRef.current.spec = spec || null },
     /** Lesson click arrow: { at:[x,y,z] mm, facing? } | { any:[[x,y,z] | {at, not}] } | { screen: () => ({x,y}) } (viewport px); null hides it. */
-    setLessonArrow(spec) { lessonArrowRef.current = spec || null },
+    setLessonArrow(spec) { lessonArrowRef.current = spec || null; if (!spec) lessonArrowAtRef.current = null },
+    /** Where the lesson arrow points (viewport px), or null. */
+    lessonArrowAt() { return lessonArrowAtRef.current },
 
     /** Bounding box of a solid in mm: {min:[x,y,z], max:[x,y,z]}, or null. */
     getSolidBoundsMm(solidId) {

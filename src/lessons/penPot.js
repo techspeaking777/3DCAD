@@ -35,6 +35,14 @@ const nextQuarter = { any: QUARTERS.map((q, i) => ({ at: [...q, 100], not: [...Q
 // Arrow on the first quarter top that has no pocket yet (a pocketed top is no face there).
 const unpocketed = { any: quarterTops(100, 80, 60, 40).at }
 const toolOr = (t, then) => s => s.tool !== t ? `tool-${t}` : then
+// The clicked quarter's top edges (its 2 walls and the curve), from where its face was clicked.
+const quarterEdges = (s, gone) => {
+  if (!s.facePoint) return null
+  const [x, y, h] = s.facePoint, sx = x < 0 ? -1 : 1, sy = y < 0 ? -1 : 1
+  return { edges: [[sx * 25, 0, h], [0, sy * 25, h], [sx * 35.36, sy * 35.36, h]], gone }
+}
+// Arrow once that tool is picked: the next edge to copy (gone: the next copy to click / delete).
+const edgeArrow = (t, gone) => s => s.tool === t ? quarterEdges(s, gone) : null
 // The middle of the quarter the face was clicked in (Bolt points there).
 const pickedQuarter = s => {
   const [px, py] = s.facePick || [], [cx, cy] = s.faceOrigin || []
@@ -73,15 +81,15 @@ const pocket = first => [
   { sketch: true, say: first
       ? 'Click INCLUDE EDGE, then every edge round this top — 2 straight, 1 curved (each lights up when the mouse is on it).'
       : 'INCLUDE EDGE, then every edge round its top.',
-    point: toolOr('includeedge', 'model'), done: s => s.closed && outline(s) >= 3 },
+    point: toolOr('includeedge', 'model'), click: edgeArrow('includeedge'), done: s => s.closed && outline(s) >= 3 },
   { sketch: true, say: first
       ? 'Click OFFSET, then an edge. Type 3, press Enter, then click INSIDE the shape — that\'s the wall.'
       : 'OFFSET: click an edge, type 3, Enter, click INSIDE.',
-    point: toolOr('offset', 'model'), done: (s, s0) => outline(s0) > 0 && outline(s) >= 2 * outline(s0) },
+    point: toolOr('offset', 'model'), click: edgeArrow('offset', true), done: (s, s0) => outline(s0) > 0 && outline(s) >= 2 * outline(s0) },
   { sketch: true, say: first
       ? 'Click DELETE, then the OUTSIDE edges you copied — keep only the inside shape.'
       : 'DELETE the outside edges.',
-    point: toolOr('delete', 'model'), done: s => outline(s) > 0 && !copied(s) },
+    point: toolOr('delete', 'model'), click: edgeArrow('delete', true), done: s => outline(s) > 0 && !copied(s) },
   { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
   { say: s => s.faceHeight
       ? `That top is ${Math.round(s.faceHeight)} mm high. Type ${pocketDepth(s)} in DEPTH (leaves a 5 mm floor), then press ✓ Apply.`

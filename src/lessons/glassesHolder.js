@@ -112,7 +112,8 @@ export default {
     { say: 'Click the base and the post, then press ✓ Join.', point: s => s.joinPicked >= 2 ? 'commit' : 'model',
       done: s => s.bodies <= 1 },
     { say: 'Round off the rib. Click FILLET.', point: 'ftool-fillet3d', done: s => s.tool === 'fillet3d' },
-    { say: 'Click the FRONT face of the rib — all its edges light up. Type 2 in RADIUS, then press Enter.',
+    { say: 'Click the glowing FRONT face of the rib — all its edges light up. Type 2 in RADIUS, then press Enter.',
+      glow: s => !s.filletPicked ? { at: [0, -17.5, 20] } : null,
       click: s => !s.filletPicked ? [0, -17.5, 20] : null,
       point: s => !s.filletPicked ? 'model' : String(s.filletRadius).trim() !== '2' ? 'field' : 'commit', done: grew },
 

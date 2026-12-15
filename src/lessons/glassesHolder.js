@@ -89,7 +89,7 @@ export default {
     // ── the rounded rib on the front of the post ──
     { say: 'Now a rounded rib on the post. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
     { say: 'Click the glowing FRONT face of the post, near its BOTTOM edge (lit in orange).', point: 'model',
-      glow: { at: [0, -7.5, 10], edge: [[-12.5, -7.5, 0], [12.5, -7.5, 0]] }, click: [0, -7.5, 4], done: s => s.sketching && s.onFace },
+      glow: { at: [0, -7.5, 10], edge: [[-12.5, -7.5, 0], [12.5, -7.5, 0]] }, done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click LINE for plain lines.', point: { tbtn: 'LINE' }, done: s => s.lineMode === 'line' },
     { sketch: true, say: 'Click the MIDDLE of the bottom edge. Type 43, press Tab, type 90, press Enter, then click. Another guide line!', point: 'model', click: [0, -7.5, 0],

@@ -637,7 +637,7 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
     // outline, plus an optional orange edge. Rebuilt whenever the spec or the
     // bodies change; hidden in a sketch and while that face is hovered.
     const LGLOW = 2   // mm → three-world units
-    // The face under a point: the nearest triangle on any visible body, or null if > 3 mm away.
+    // The face under a point: the nearest triangle on any visible body (with the nearest spot on it), or null if > 3 mm away.
     const lessonFaceAt = pt => {
       let best = null
       const tri = new THREE.Triangle(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3()
@@ -653,7 +653,7 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
             a.fromBufferAttribute(pos, ia).applyMatrix4(mw); b.fromBufferAttribute(pos, ib).applyMatrix4(mw); c.fromBufferAttribute(pos, ic).applyMatrix4(mw)
             tri.set(a, b, c); tri.closestPointToPoint(pt, q)
             const d = q.distanceToSquared(pt)
-            if (!best || d < best.d) { const nrm = new THREE.Vector3(); tri.getNormal(nrm); best = { d, mesh: m, normal: nrm } }
+            if (!best || d < best.d) { const nrm = new THREE.Vector3(); tri.getNormal(nrm); best = { d, mesh: m, normal: nrm, point: q.clone() } }
           }
         })
       }
@@ -675,8 +675,10 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       const pts = (Array.isArray(spec.at?.[0]) ? spec.at : [spec.at]).filter(Boolean)
       const faces = []
       for (const at of pts) {
-        const pt = new THREE.Vector3(...at).multiplyScalar(LGLOW)
-        const best = lessonFaceAt(pt); if (!best) continue
+        const best = lessonFaceAt(new THREE.Vector3(...at).multiplyScalar(LGLOW)); if (!best) continue
+        // Work from the spot ON the face: the outline only takes triangles in the plane through it,
+        // so a face a little off the lesson's size (a student's guide line) still lights up.
+        const pt = best.point
         const nrm = best.normal
         const u = (Math.abs(nrm.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1)).addScaledVector(nrm, -(Math.abs(nrm.x) < 0.9 ? nrm.x : nrm.z)).normalize()
         const v = new THREE.Vector3().crossVectors(nrm, u)

@@ -421,6 +421,8 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
   const overlayRedrawRef = useRef(null)
   // Face hover state
   const hoveredFaceRef   = useRef(null)  // { mesh, origMat }
+  // Lesson face glow (Bolt): { spec, key, group } — see setLessonGlow.
+  const lessonGlowRef    = useRef({ spec: null, key: '', group: null })
   const smoothedFaceHoverRef = useRef(false)  // the face under the cursor is on a smoothed body
   const sketchArmedRef   = useRef(false)
   const mirrorPlanePickArmedRef = useRef(false)
@@ -625,9 +627,94 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       onScaleChange(ph/fh)
     }
 
+    // ── Lesson face glow ── a lesson step names a point (mm) on the face the
+    // student should click; that face gets a soft pulsing green fill and
+    // outline, plus an optional orange edge. Rebuilt whenever the spec or the
+    // bodies change; hidden in a sketch and while that face is hovered.
+    const LGLOW = 2   // mm → three-world units
+    const buildLessonGlow = spec => {
+      const st = stateRef.current
+      const out = new THREE.Group(); out.renderOrder = 5
+      const pt = new THREE.Vector3(...spec.at).multiplyScalar(LGLOW)
+      // The face = the triangle nearest the point on any visible body.
+      let best = null
+      const tri = new THREE.Triangle(), a = new THREE.Vector3(), b = new THREE.Vector3(), c = new THREE.Vector3(), q = new THREE.Vector3()
+      for (const g of st.solidsGroup.children) {
+        if (!g.visible) continue
+        g.traverse(m => {
+          if (!m.isMesh || m.userData?.isSolidEdge || !m.geometry?.attributes?.position) return
+          m.updateMatrixWorld(true)
+          const pos = m.geometry.attributes.position, idx = m.geometry.index, mw = m.matrixWorld
+          const n = idx ? idx.count : pos.count
+          for (let i = 0; i < n; i += 3) {
+            const ia = idx ? idx.getX(i) : i, ib = idx ? idx.getX(i + 1) : i + 1, ic = idx ? idx.getX(i + 2) : i + 2
+            a.fromBufferAttribute(pos, ia).applyMatrix4(mw); b.fromBufferAttribute(pos, ib).applyMatrix4(mw); c.fromBufferAttribute(pos, ic).applyMatrix4(mw)
+            tri.set(a, b, c); tri.closestPointToPoint(pt, q)
+            const d = q.distanceToSquared(pt)
+            if (!best || d < best.d) { const nrm = new THREE.Vector3(); tri.getNormal(nrm); best = { d, mesh: m, normal: nrm } }
+          }
+        })
+      }
+      if (!best || best.d > (3 * LGLOW) ** 2) return out
+      const loops = facePickBoundaryLoops({ object: best.mesh, point: pt }, best.normal)
+        .map(l => (l.length > 2 && l[0].distanceTo(l[l.length - 1]) < 1e-6 ? l.slice(0, -1) : l))
+        .filter(l => l.length >= 3)
+      if (loops.length) {
+        const nrm = best.normal
+        const u = (Math.abs(nrm.x) < 0.9 ? new THREE.Vector3(1, 0, 0) : new THREE.Vector3(0, 0, 1)).addScaledVector(nrm, -(Math.abs(nrm.x) < 0.9 ? nrm.x : nrm.z)).normalize()
+        const v = new THREE.Vector3().crossVectors(nrm, u)
+        const flat = l => l.map(p => new THREE.Vector2(p.dot(u), p.dot(v)))
+        const tris = THREE.ShapeUtils.triangulateShape(flat(loops[0]), loops.slice(1).map(flat))
+        const all = loops.flat()
+        const geo = new THREE.BufferGeometry().setFromPoints(all.map(p => p.clone().addScaledVector(nrm, 0.05)))
+        geo.setIndex(tris.flat())
+        const fill = new THREE.Mesh(geo, new THREE.MeshBasicMaterial({
+          color: 0x7CFC7C, transparent: true, opacity: 0.35, depthWrite: false, side: THREE.DoubleSide,
+          polygonOffset: true, polygonOffsetFactor: -2, polygonOffsetUnits: -2,
+        }))
+        fill.userData.pulse = true
+        out.add(fill)
+        for (const l of loops) {
+          const lg = new LineGeometry(); lg.setPositions([...l, l[0]].flatMap(p => [p.x, p.y, p.z]))
+          const line = new Line2(lg, new LineMaterial({ color: 0x3DDC84, linewidth: 3, worldUnits: false, depthTest: false, transparent: true, resolution: LINE_RESOLUTION }))
+          line.computeLineDistances(); out.add(line)
+        }
+        out.userData.face = { mesh: best.mesh, normal: nrm.clone(), constant: -nrm.dot(pt) }
+      }
+      if (spec.edge?.length === 2) {
+        const [e1, e2] = spec.edge.map(e => new THREE.Vector3(...e).multiplyScalar(LGLOW))
+        for (const [col, w] of [[0x1b1b1b, 9], [0xFF9800, 6]]) {
+          const lg = new LineGeometry(); lg.setPositions([e1.x, e1.y, e1.z, e2.x, e2.y, e2.z])
+          out.add(new Line2(lg, new LineMaterial({ color: col, linewidth: w, worldUnits: false, depthTest: false, transparent: true, resolution: LINE_RESOLUTION })))
+        }
+      }
+      return out
+    }
+    const disposeGroup = g => g?.traverse(o => { o.geometry?.dispose?.(); o.material?.dispose?.() })
+    const syncLessonGlow = now => {
+      const st = stateRef.current, G = lessonGlowRef.current
+      if (!st?.solidsGroup) return
+      const bodies = G.spec ? st.solidsGroup.children.map(g => g.uuid + (g.visible ? '' : 'h') + g.children.map(ch => ch.geometry?.uuid || '').join('')).join('|') : ''
+      const key = G.spec ? JSON.stringify(G.spec) + bodies : ''
+      if (key !== G.key) {
+        G.key = key
+        if (G.group) { st.scene.remove(G.group); disposeGroup(G.group); G.group = null }
+        if (G.spec) { G.group = buildLessonGlow(G.spec); st.scene.add(G.group) }
+      }
+      if (!G.group) return
+      const face = G.group.userData.face, hf = hoveredFaceRef.current
+      const hoveringIt = !!(face && hf?.hit && hf.mesh === face.mesh && hf.hit.face &&
+        Math.abs(face.normal.dot(hf.hit.point) + face.constant) < 0.5 &&
+        hf.hit.face.normal.clone().transformDirection(hf.mesh.matrixWorld).dot(face.normal) > 0.999)
+      G.group.visible = !activePlaneInternalRef.current && !hoveringIt
+      const k = 0.5 + 0.5 * Math.sin((now || 0) / 350)
+      G.group.traverse(o => { if (o.userData.pulse) o.material.opacity = 0.18 + 0.3 * k })
+    }
+
     let animId
     function animate(now) {
       animId = requestAnimationFrame(animate)
+      syncLessonGlow(now)
 
       // Draw face hover highlight on overlay (only when NOT in sketch mode)
       const hf = hoveredFaceRef.current
@@ -2006,6 +2093,12 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
         return best ? [best.x / SCALE, best.y / SCALE, best.z / SCALE] : null
       })
     },
+
+    /**
+     * Lesson face glow: spec = { at:[x,y,z] mm on the face, edge?:[[x,y,z],[x,y,z]] mm }
+     * lights that face (pale green, pulsing) and draws the edge orange; null clears.
+     */
+    setLessonGlow(spec) { lessonGlowRef.current.spec = spec || null },
 
     /** Bounding box of a solid in mm: {min:[x,y,z], max:[x,y,z]}, or null. */
     getSolidBoundsMm(solidId) {

@@ -3,11 +3,13 @@
 // sketches have their own frame, so face steps point at the model and check
 // sizes, never positions.
 //
-//   base   100 × 50 × 3 (centre rectangle on the flat plane)
+//   base   100 × 50 × 3, extruded DOWN from the flat plane (so its top is
+//          the face the next sketches go on)
 //   rim    the base's edges + a 2 mm offset, 3 tall
-//   post   20 × 30, 60 tall, at x -50..-30 (a guide line finds its centre) —
-//          that end, so its face toward the tray faces you in the home view
-//   slot   5 wide, 10 deep, across the post's top
+//   post   25 × 25, 60 tall, sketched on the base's top: a guide line 28 up
+//          from the middle of a long edge (inside the rim) finds its centre, 30 from the outside
+//   slot   25 × 5 RECT from the middle of the post top's left edge, 10 deep;
+//          the face must be picked by its FRONT edge so the slot runs left–right
 //   rib    14 wide, 43 to its R7 round top, 10 out from the post
 //   then Join, a 2 mm fillet round the rib, Export STL
 
@@ -21,7 +23,8 @@ const circleR = (s, rPx) => real(s.circles).find(c => near(c.r, rPx))
 const arcR = (s, rPx) => real(s.arcs).find(a => near(a.r, rPx))
 const grew = (s, s0) => s.features.length > s0.features.length
 const outlineCount = s => lines(s).length + real(s.arcs).length
-const depthPoint = (mm, join) => s => String(s.depthInput).trim() !== String(mm) ? 'field'
+// A typed minus flips the side and leaves just the size in the box.
+const depthPoint = (mm, join) => s => String(s.depthInput).trim() !== String(Math.abs(mm)) ? 'field'
   : join && !s.joinBody ? { btn: 'Join to body' } : 'commit'
 
 export default {
@@ -36,11 +39,11 @@ export default {
     { sketch: true, say: 'Click CENTRE — a rectangle drawn out from its middle.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
     { sketch: true, say: 'Click the origin. Type 100, press Tab, type 50, press Enter.', point: { at: [0, 0] }, done: s => rect(s, 200, 100) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 3 in DEPTH, then press ✓ Apply.', point: depthPoint(3, false), done: grew },
+    { say: 'Type -3 in DEPTH — the minus sends it DOWN, under the sketch (the box then shows 3). Press ✓ Apply.', point: depthPoint(-3, false), done: grew },
 
     // ── the rim round the tray ──
     { say: 'Now a rim round the edge. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the TOP face of the base.', point: 'model', done: s => s.sketching && s.onFace },
+    { say: 'Click the TOP face of the base (it\'s glowing).', point: 'model', glow: { at: [0, 0, 0] }, done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click INCLUDE EDGE (bottom of the drawing tools).', point: 'tool-includeedge', done: s => s.tool === 'includeedge' },
     { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it).', point: 'model',
       done: s => s.closed && outlineCount(s) >= 4 },
@@ -50,28 +53,31 @@ export default {
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(3, true), done: grew },
 
-    // ── the post: 20 × 30, 60 tall, near one end ──
+    // ── the post: 25 × 25, 60 tall, in the middle of the base ──
     { say: 'Now the post that holds the glasses. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
-    { say: 'Click the flat sketch plane OUTSIDE the base (not the base itself).', point: 'planes', done: s => s.sketching && !s.onFace },
+    { say: 'Click the glowing TOP of the base, near the FRONT edge lit in orange.', point: 'model',
+      glow: { at: [0, -20, 0], edge: [[-48, -23, 0], [48, -23, 0]] }, done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click LINE for plain lines.', point: { tbtn: 'LINE' }, done: s => s.lineMode === 'line' },
-    { sketch: true, say: 'Click the origin. Type 40, press Tab, type 180, press Enter, then click. This guide line finds the post\'s middle.',
-      point: { at: [0, 0] }, done: s => count(s, 80) >= 1 },
+    { sketch: true, say: 'Click the MIDDLE of the bottom edge (it snaps there). Type 28, press Tab, type 90, press Enter, then click. This guide line finds the post\'s middle.',
+      point: 'model', done: s => count(s, 56) >= 1 },
     { sketch: true, say: 'Click CENTRE.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
-    { sketch: true, say: 'Click the far END of the guide line. Type 20, press Tab, type 30, press Enter.', point: { at: [-40, 0] },
-      done: s => rect(s, 40, 60) },
+    { sketch: true, say: 'Click the TOP end of the guide line. Type 25, press Tab, type 25, press Enter.', point: 'model',
+      done: s => count(s, 50) >= 4 },
     { sketch: true, say: 'Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
-    { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: { at: [-15, 0] }, done: s => count(s, 80) === 0 },
+    { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: 'model', done: s => count(s, 56) === 0 },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 60 in DEPTH (it should rise UP from the table), then press ✓ Apply.', point: depthPoint(60, false), done: grew },
+    { say: 'Type 60 in DEPTH (it should rise UP), click Join to body, then press ✓ Apply.', point: depthPoint(60, true), done: grew },
 
     // ── the slot the glasses arm sits in ──
     { say: 'Cut a slot in the top for the glasses arm. Click CUTOUT.', point: 'ftool-cutout', done: s => s.extrudeTool === 'cutout' },
-    { say: 'Click the TOP of the post, near its OUTSIDE end (the end away from the tray).', point: 'model', done: s => s.sketching && s.onFace },
+    { say: 'Click the glowing TOP of the post, near the FRONT edge lit in orange. The orange arrow must sit on that edge — it sets which way the slot runs. Wrong edge? Press Tab before you click.',
+      glow: { at: [0, 5, 60], edge: [[-12.5, -7.5, 60], [12.5, -7.5, 60]] },
+      point: 'model', done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
-    { sketch: true, say: 'Click CENTRE.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
-    { sketch: true, say: 'Click the MIDDLE of the bottom edge (it snaps there). Type 5, press Tab, type 40, press Enter.', point: 'model',
-      done: s => rect(s, 10, 80) },
+    { sketch: true, say: 'Click RECT — a rectangle drawn from one corner.', point: { tbtn: 'RECT' }, done: s => s.lineMode === 'rect' },
+    { sketch: true, say: 'Click the MIDDLE of the post\'s LEFT edge (it snaps there). Type 25, press Tab, type 5, press Enter, then click inside the post.', point: 'model',
+      done: s => rect(s, 50, 10) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 10 in DEPTH, then press ✓ Apply.', point: depthPoint(10, false), done: grew },
 

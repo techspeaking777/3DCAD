@@ -249,6 +249,13 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   const lessonPt = L.step ? (lost ? lostTool : (L.step.point ?? null)) : lessonMenu ? 'learn' : undefined
   const lessonPtRef = useRef(lessonPt)
   lessonPtRef.current = lessonPt
+  // The face to click glows in the viewport (step `glow: {at, edge?}` in mm, may be a function of s).
+  const glow = L.step && !lost ? (typeof L.step.glow === 'function' ? L.step.glow(info?.lesson || {}) : L.step.glow) || null : null
+  const glowKey = JSON.stringify(glow)
+  useEffect(() => {
+    viewportRef?.current?.setLessonGlow?.(glowKey === 'null' ? null : JSON.parse(glowKey))
+  }, [glowKey, viewportRef])
+  useEffect(() => () => viewportRef?.current?.setLessonGlow?.(null), [viewportRef])
   const wrapRef = useRef(null)
   const [rib, setRib] = useState(null)
   const lastOpRef = useRef(null)   // the tool that just finished, for the celebration line

@@ -742,15 +742,41 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
     }
 
     // The bouncing arrow over the spot to click; steps aside once the cursor is on the spot.
+    // { any: [entry…] } = the first entry on a real face; entry = [x,y,z] or { at, not } (skipped while `not` is a face).
+    const arrowPick = { key: '', pt: null, normal: null }
+    const resolveLessonArrow = spec => {
+      const st = stateRef.current
+      const bodies = st.solidsGroup.children.map(g => g.uuid + (g.visible ? '' : 'h') + g.children.map(ch => ch.geometry?.uuid || '').join('')).join('|')
+      const key = JSON.stringify(spec) + bodies
+      if (key === arrowPick.key) return arrowPick
+      arrowPick.key = key; arrowPick.pt = null; arrowPick.normal = null
+      const v = a => new THREE.Vector3(...a).multiplyScalar(LGLOW)
+      if (spec.any) {
+        for (const e of spec.any) {
+          const at = Array.isArray(e) ? e : e.at
+          const f = lessonFaceAt(v(at))
+          if (f && !(e.not && lessonFaceAt(v(e.not)))) { arrowPick.pt = v(at); arrowPick.normal = f.normal; break }
+        }
+      } else {
+        arrowPick.pt = v(spec.at)
+        if (spec.facing) arrowPick.normal = lessonFaceAt(arrowPick.pt)?.normal || null
+      }
+      return arrowPick
+    }
     const syncLessonArrow = now => {
       const el = lessonArrowElRef.current; if (!el) return
       const spec = lessonArrowRef.current, cam = stateRef.current?.camera
       let p = null
       if (spec?.screen) p = spec.screen()
-      else if (spec?.at && cam) {
-        const v = new THREE.Vector3(...spec.at).multiplyScalar(LGLOW).project(cam)
+      else if ((spec?.at || spec?.any) && cam && stateRef.current?.solidsGroup) {
+        const { pt, normal } = resolveLessonArrow(spec)
+        // `facing`: only while that face turns towards the camera (e.g. a bottom face after orbiting).
+        const away = spec.facing && normal && (cam.isOrthographicCamera
+          ? normal.dot(cam.getWorldDirection(new THREE.Vector3())) > 0
+          : normal.dot(cam.position.clone().sub(pt)) < 0)
+        const v = pt && !away ? pt.clone().project(cam) : null
         const r = mountRef.current?.getBoundingClientRect()
-        if (r && v.z < 1) p = { x: (v.x + 1) / 2 * r.width, y: (-v.y + 1) / 2 * r.height }
+        if (v && r && v.z < 1) p = { x: (v.x + 1) / 2 * r.width, y: (-v.y + 1) / 2 * r.height }
       }
       const m = mouseLocalRef.current
       if (!p || !isFinite(p.x) || !isFinite(p.y) || (m && Math.hypot(m.x - p.x, m.y - p.y) < 14)) { el.style.display = 'none'; return }
@@ -2148,7 +2174,7 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
      * lights that face (pale green, pulsing) and draws the edge orange; null clears.
      */
     setLessonGlow(spec) { lessonGlowRef.current.spec = spec || null },
-    /** Lesson click arrow: { at:[x,y,z] mm } or { screen: () => ({x,y}) } (viewport px); null hides it. */
+    /** Lesson click arrow: { at:[x,y,z] mm, facing? } | { any:[[x,y,z] | {at, not}] } | { screen: () => ({x,y}) } (viewport px); null hides it. */
     setLessonArrow(spec) { lessonArrowRef.current = spec || null },
 
     /** Bounding box of a solid in mm: {min:[x,y,z], max:[x,y,z]}, or null. */

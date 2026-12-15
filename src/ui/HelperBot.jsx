@@ -256,14 +256,14 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
     viewportRef?.current?.setLessonGlow?.(glowKey === 'null' ? null : JSON.parse(glowKey))
   }, [glowKey, viewportRef])
   useEffect(() => () => viewportRef?.current?.setLessonGlow?.(null), [viewportRef])
-  // A bouncing arrow over the exact spot to click: step `click: [x,y,z]` mm (may be a function of s), else a sketch spot `point: {at:[x,y]}`.
+  // A bouncing arrow over the exact spot to click: step `click: [x,y,z]` mm or { at, facing } / { any } (see Viewport3D setLessonArrow; may be a function of s), else a sketch spot `point: {at:[x,y]}`.
   const ptSpec = typeof lessonPt === 'function' ? lessonPt(info?.lesson) : lessonPt
   const sketchSpot = L.step && !lost && info?.lesson?.sketching && ptSpec?.at ? ptSpec.at : null
   const click = L.step && !lost ? (typeof L.step.click === 'function' ? L.step.click(info?.lesson || {}) : L.step.click) || null : null
-  const arrowKey = JSON.stringify(click ? { at: click } : sketchSpot ? { sketch: sketchSpot } : null)
+  const arrowKey = JSON.stringify(click ? (Array.isArray(click) ? { at: click } : click) : sketchSpot ? { sketch: sketchSpot } : null)
   useEffect(() => {
     const a = JSON.parse(arrowKey)
-    viewportRef?.current?.setLessonArrow?.(!a ? null : a.at ? a
+    viewportRef?.current?.setLessonArrow?.(!a ? null : !a.sketch ? a
       : { screen: () => infoRef.current?.lesson?.toScreen?.(a.sketch[0] * 2, a.sketch[1] * 2) || null })
   }, [arrowKey, viewportRef])
   useEffect(() => () => viewportRef?.current?.setLessonArrow?.(null), [viewportRef])
@@ -334,6 +334,8 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
       p.above = p.right && p.x < 250   // no room on the left: bubble goes above him…
       p.under = p.above && p.y - 110 < barsBottom   // …or below him if above is under the bars
       if (p.under) p.above = false
+      // Pointing UP at a spot: a bubble above him would cover it — below him, else beside him.
+      if (p.above && p.pose === 'up') { p.above = false; p.under = p.y + SH + 120 < box.height }
       p.low = !p.above && !p.under && p.y + 130 > box.height   // near the bottom: bubble rises from his feet
       const old = spotRef.current
       if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && old.under === p.under && old.low === p.low && !!old.flip === !!p.flip) return

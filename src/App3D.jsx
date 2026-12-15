@@ -10054,7 +10054,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     const existingNext = st.profiles[nextIdx]   // re-visiting an already-sketched profile (edit flow)
     const nextOffsetMm = existingNext ? existingNext.offsetMm : st.currentOffsetMm + (parseFloat(st.distanceInput) || 20)
     const ghostProfile = st.profiles[st.currentIdx]
-    setLoftState(prev => ({ ...prev, currentIdx: nextIdx, currentOffsetMm: nextOffsetMm }))
+    setLoftState(prev => ({ ...prev, currentIdx: nextIdx, currentOffsetMm: nextOffsetMm, distanceTyped: false }))
     setLoftTipPt(existingNext?.tip || null)
     const plane = buildLoftFacePlane(st.basis, nextOffsetMm)
     // Await the camera settling before opening the sketch — see startLoftProfile1.
@@ -11597,7 +11597,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (gridSnap) mm = Math.round(mm / gridSizeMm) * gridSizeMm
     mm = Math.max(gridSnap ? gridSizeMm : 0.1, mm)
     const mmStr = String(Math.round(mm * 100) / 100)
-    setLoftState(prev => (!prev || prev.distanceInput === mmStr) ? prev : { ...prev, distanceInput: mmStr })
+    setLoftState(prev => (!prev || prev.distanceTyped || prev.distanceInput === mmStr) ? prev : { ...prev, distanceInput: mmStr })
   }
 
   // Revolve preview: a cheap 2D animation, not a real OCC recompute (that would
@@ -12448,13 +12448,16 @@ const App3D = forwardRef(function App3D(props, ref) {
     // box keeps the size; the side is flipped and pinned so the mouse no
     // longer overrides it. Both ways, or a cut on a face (always into the
     // body), just drop the sign.
+    // Like the line LENGTH box: the mouse's depth shows grey until you type,
+    // and typing replaces it (no backspacing). Clearing the box hands it back.
     const setDepthText = raw => {
+      if (raw === '') { updateExtrudeState(() => ({ depthTyped: false, depthLocked: false })); return }
       const neg = /^\s*-/.test(raw) && parseFloat(raw) < 0
-      if (!neg) { updateExtrudeState(() => ({ depthInput: raw, depthLocked: true, toBodyId: null })); return }
+      if (!neg) { updateExtrudeState(() => ({ depthInput: raw, depthLocked: true, depthTyped: true, toBodyId: null })); return }
       const size = raw.replace(/^\s*-/, '')
       updateExtrudeState(prev => (prev.direction === 'both' || faceCut)
-        ? { depthInput: size, depthLocked: true, toBodyId: null }
-        : { depthInput: size, depthLocked: true, toBodyId: null, direction: prev.direction === 'back' ? 'front' : 'back', directionLocked: true })
+        ? { depthInput: size, depthLocked: true, depthTyped: true, toBodyId: null }
+        : { depthInput: size, depthLocked: true, depthTyped: true, toBodyId: null, direction: prev.direction === 'back' ? 'front' : 'back', directionLocked: true })
     }
     const apply = () => {
       const vp = viewport3dRef.current
@@ -12474,18 +12477,19 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (st.revolveAxis) {
       const rev = st.revolveReverse || false
       const setAngleText = raw => {
+        if (raw === '') { updateExtrudeState(() => ({ depthTyped: false, depthLocked: false })); return }
         const neg = /^\s*-/.test(raw) && parseFloat(raw) < 0
-        if (!neg) { updateExtrudeState(() => ({ depthInput: raw, depthLocked: true })); return }
+        if (!neg) { updateExtrudeState(() => ({ depthInput: raw, depthLocked: true, depthTyped: true })); return }
         const size = raw.replace(/^\s*-/, '')
         updateExtrudeState(prev => prev.revolveReverse === 'both'
-          ? { depthInput: size, depthLocked: true }
-          : { depthInput: size, depthLocked: true, revolveReverse: !prev.revolveReverse, directionLocked: true })
+          ? { depthInput: size, depthLocked: true, depthTyped: true }
+          : { depthInput: size, depthLocked: true, depthTyped: true, revolveReverse: !prev.revolveReverse, directionLocked: true })
       }
       return [
         { node: (
           <div style={field()} title="How far it spins, in degrees — 360 makes a full solid. Move the mouse round the axis, or type it (a minus number spins the other way).">
             {label('ANGLE')}
-            <input autoFocus value={st.depthInput}
+            <input autoFocus value={st.depthTyped ? st.depthInput : ''} placeholder={st.depthInput}
               onChange={e => setAngleText(e.target.value)}
               onKeyDown={e => { e.stopPropagation(); handleExtrudeDepthKey(e) }}
               onFocus={e => e.target.select()}
@@ -12517,7 +12521,7 @@ const App3D = forwardRef(function App3D(props, ref) {
         <div style={{ ...field(), opacity: through ? 0.4 : 1 }} title="Depth — type a number (a minus sign sends it the other way), or move the mouse over the model">
           {label('DEPTH')}
           <input autoFocus={!through}
-            value={through ? '∞' : st.depthInput} readOnly={through}
+            value={through ? '∞' : st.depthTyped ? st.depthInput : ''} placeholder={st.depthInput} readOnly={through}
             onChange={e => { if (!through) setDepthText(e.target.value) }}
             onKeyDown={e => { e.stopPropagation(); if (!through) handleExtrudeDepthKey(e); else if (e.key === 'Enter') apply() }}
             onFocus={e => e.target.select()}
@@ -12598,8 +12602,8 @@ const App3D = forwardRef(function App3D(props, ref) {
         { node: (
           <div style={field} title="How far along the next shape sits — type it, or drag in the view">
             {label('DISTANCE')}
-            <input autoFocus value={st.distanceInput}
-              onChange={e => setLoftState(prev => ({ ...prev, distanceInput: e.target.value }))}
+            <input autoFocus value={st.distanceTyped ? st.distanceInput : ''} placeholder={st.distanceInput}
+              onChange={e => { const v = e.target.value; setLoftState(prev => v === '' ? { ...prev, distanceTyped: false } : { ...prev, distanceInput: v, distanceTyped: true }) }}
               onKeyDown={e => { e.stopPropagation(); if (e.key === 'Enter') loftAcceptNext(); else if (e.key === 'Escape') cancelFeature() }}
               onFocus={e => e.target.select()}
               style={inputStyle(44)}/>

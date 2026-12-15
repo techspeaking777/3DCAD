@@ -80,7 +80,8 @@ const PROBLEM_LINES = {
 }
 
 // Returns {x, y, pose, flip} in container px. `info` = {hasAxis, hasSketch, closed, problem, problemPt}.
-function placeFor(rib, box, viewport, info, toolRib, last) {
+// `lessonPt` (lesson mode): what the current lesson step points at; undefined = normal rules.
+function placeFor(rib, box, viewport, info, toolRib, last, lessonPt) {
   const W = box.width, H = box.height
   const home = { x: 14, y: H - SH - 14, pose: 'idle' }
   const below = (sel, root = rib?.el) => {
@@ -91,6 +92,23 @@ function placeFor(rib, box, viewport, info, toolRib, last) {
     let bottom = r.bottom
     el.closest('[data-step-ribbon]')?.parentElement?.querySelectorAll('[data-step-ribbon]').forEach(b => { bottom = Math.max(bottom, b.getBoundingClientRect().bottom) })
     return { x: cx - 14.5 * PX, y: bottom - box.top + 10, pose: 'up' }
+  }
+  // Point at the model: beside it if there is room, else under it.
+  const atModel = () => {
+    const bb = viewport?.visibleBodiesScreenBox?.()
+    if (!bb) return null
+    const midY = (bb.top + bb.bottom) / 2
+    if (bb.left - SW - 8 > 6) return { x: bb.left - SW - 8, y: midY - SH / 2, pose: 'side' }
+    return { x: (bb.left + bb.right) / 2 - 14.5 * PX, y: bb.bottom + 6, pose: 'up' }
+  }
+  const atPlanes = () => {
+    const p = viewport?.worldToScreen?.(0, 0, 0)
+    if (p && p.x > 0 && p.y > 0 && p.x < W && p.y < H) return { x: p.x - SW - 70, y: p.y - SH / 2, pose: 'side' }
+    return null
+  }
+  if (lessonPt !== undefined) {
+    const spec = typeof lessonPt === 'function' ? lessonPt(info?.lesson) : lessonPt
+    return lessonPlace(spec, rib, toolRib, box, viewport, below, atPlanes, atModel, info?.lesson?.toScreen) || home
   }
   const focus = sketchFocus(toolRib, rib, info, last)
   if (focus === 'problem') {
@@ -108,19 +126,6 @@ function placeFor(rib, box, viewport, info, toolRib, last) {
   if (!rib) return home
   const op = rib.op.toLowerCase()
   const hint = rib.hint || ''
-  // Point at the model: beside it if there is room, else under it.
-  const atModel = () => {
-    const bb = viewport?.visibleBodiesScreenBox?.()
-    if (!bb) return null
-    const midY = (bb.top + bb.bottom) / 2
-    if (bb.left - SW - 8 > 6) return { x: bb.left - SW - 8, y: midY - SH / 2, pose: 'side' }
-    return { x: (bb.left + bb.right) / 2 - 14.5 * PX, y: bb.bottom + 6, pose: 'up' }
-  }
-  const atPlanes = () => {
-    const p = viewport?.worldToScreen?.(0, 0, 0)
-    if (p && p.x > 0 && p.y > 0 && p.x < W && p.y < H) return { x: p.x - SW - 70, y: p.y - SH / 2, pose: 'side' }
-    return null
-  }
   if (NEEDS_BODY.includes(op) && rib.step === 1 && !viewport?.visibleBodiesScreenBox?.()) return home
   if (AXIS_TOOLS.includes(op) && rib.step === 2 && !info?.hasAxis) {
     // Stand at the left edge and point back at the REV AXIS sketch tool.
@@ -184,6 +189,46 @@ function boltLine(rib, hasBody, info) {
   return null
 }
 
+// ── lessons ("Build it with Bolt", src/lessons/) ─────────────────────────────
+// Where a lesson step points (see keyTag.js for the spec). null = use the normal rules.
+function lessonPlace(spec, rib, toolRib, box, viewport, below, atPlanes, atModel, toScreen) {
+  if (!spec) return null
+  if (spec === 'planes') return atPlanes()
+  if (spec === 'model') return atModel()
+  let el
+  if (spec === 'field' || spec === 'commit') el = rib?.el?.querySelector(`[data-help="${spec}"]`)
+  else if (spec === 'tfield') el = [...(toolRib?.el?.querySelectorAll('[data-help="field"]') || [])].find(f => f.querySelector('input'))
+  else if (typeof spec === 'string') el = document.querySelector(`[data-help="${spec}"]`)
+  else if (spec.at) {
+    const p = toScreen?.(spec.at[0] * 2, spec.at[1] * 2)
+    return p ? { x: p.x - 14.5 * PX, y: p.y + 34, pose: 'up' } : null   // underneath, arm up (never covering it)
+  } else if (spec.tbtn || spec.btn) {
+    const root = spec.tbtn ? toolRib?.el : rib?.el
+    el = [...(root?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === (spec.tbtn || spec.btn))
+  }
+  if (!el) return null
+  const r = el.getBoundingClientRect()
+  // A Feature / Drawing tool button left of the view: stand at the left edge pointing at it.
+  if (r.right <= box.left + 4) return { x: 6, y: r.top + r.height / 2 - box.top - SH / 2 + 4, pose: 'side', flip: true }
+  return below(el)
+}
+
+// Runs a lesson: the step moves on when its check passes. `info` = App3D's lesson snapshot.
+function useLesson(lesson, info) {
+  const [idx, setIdx] = useState(0)
+  const s0 = useRef(null)
+  useEffect(() => { setIdx(0); s0.current = null }, [lesson])
+  useEffect(() => {
+    if (!lesson || !info) return
+    if (!s0.current) s0.current = info
+    const step = lesson.steps[idx]
+    // An absolute index (not i => i + 1): a second render before this one lands must not skip a step.
+    if (step?.done && step.done(info, s0.current)) { s0.current = info; setIdx(Math.min(idx + 1, lesson.steps.length - 1)) }
+  }, [lesson, info, idx])
+  const go = d => { s0.current = info; setIdx(Math.max(0, Math.min(lesson.steps.length - 1, idx + d))) }
+  return { idx, step: lesson?.steps[idx] || null, back: () => go(-1), skip: () => go(1) }
+}
+
 const CUT_CHEER = 'Clean cut!'
 const CHEERS = {
   cutout: CUT_CHEER, 'revolve cut': CUT_CHEER, 'loft cutout': CUT_CHEER, 'sweep cut': CUT_CHEER, 'spring cut': CUT_CHEER, subtract: CUT_CHEER,
@@ -192,9 +237,16 @@ const CHEERS = {
   'move/copy': 'There it goes!',
 }
 
-function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
+function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLessonEnd }) {
   const infoRef = useRef(info)
   infoRef.current = info
+  // Lesson mode: the step's line and pointer replace the normal ones.
+  const L = useLesson(lesson, info?.lesson)
+  const lost = !!L.step?.sketch && !info?.lesson?.sketching   // a sketch step, but the sketch is gone
+  const lessonSay = L.step && (lost ? 'The sketch closed. Click EXTRUDE and pick the plane again — or press ◀ Back.' : L.step.say)
+  const lessonPt = L.step ? (lost ? 'ftool-extrude' : (L.step.point ?? null)) : undefined
+  const lessonPtRef = useRef(lessonPt)
+  lessonPtRef.current = lessonPt
   const wrapRef = useRef(null)
   const [rib, setRib] = useState(null)
   const lastOpRef = useRef(null)   // the tool that just finished, for the celebration line
@@ -252,13 +304,18 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
     const tick = () => {
       const host = wrapRef.current?.parentElement; if (!host) return
       const box = host.getBoundingClientRect()
-      const p = placeFor(rib, box, viewportRef?.current, infoRef.current, toolRibRef.current, lastRef.current)
+      const p = placeFor(rib, box, viewportRef?.current, infoRef.current, toolRibRef.current, lastRef.current, lessonPtRef.current)
+      // The steps bars cover the top of the view: never stand (or talk) under them.
+      let barsBottom = 0
+      host.querySelectorAll('[data-step-ribbon]').forEach(b => { barsBottom = Math.max(barsBottom, b.getBoundingClientRect().bottom - box.top) })
       p.x = Math.max(6, Math.min(box.width - SW - 6, p.x))
-      p.y = Math.max(6, Math.min(box.height - SH - 6, p.y))
+      p.y = Math.max(barsBottom + 6, Math.min(box.height - SH - 6, p.y))
       p.right = (p.pose === 'side' && !p.flip) || p.x > box.width - 300   // bubble on the far side from what he points at
-      p.above = p.right && p.x < 250   // no room on the left: bubble goes above him
+      p.above = p.right && p.x < 250   // no room on the left: bubble goes above him…
+      p.under = p.above && p.y - 110 < barsBottom   // …or below him if above is under the bars
+      if (p.under) p.above = false
       const old = spotRef.current
-      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && !!old.flip === !!p.flip) return
+      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && old.under === p.under && !!old.flip === !!p.flip) return
       if (old && Math.hypot(old.x - p.x, old.y - p.y) > 12) {
         setWalking(true); clearTimeout(walkTimer.current); walkTimer.current = setTimeout(() => setWalking(false), 650)
       }
@@ -285,9 +342,15 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
   else if (focus === 'tool') text = toolRib.hint || (toolRib.stepLabel ? `${toolRib.op}: ${toolRib.stepLabel}.` : text)
   else if (info?.sketching && info.closed && rib && !/\bcross(es|ing)\b/i.test(rib.hint || '')
     && !(isLoft(rib.op.toLowerCase())) && rib.el?.querySelector('[data-help="commit"]')) text = 'Shape\'s closed! Press ✓ Finish sketch, or pick another drawing tool to add more.'
+  if (lessonSay) text = lessonSay
   if (yay) text = CHEERS[lastOpRef.current] || 'Nice one!'
-  else if (!rib && featureCount === 0) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
-  const color = rib?.color || '#FFC107'
+  else if (!rib && featureCount === 0 && !lesson) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
+  const color = lesson ? '#FFC107' : rib?.color || '#FFC107'
+  const navBtn = (label, onClick, title) => (
+    <button key={label} title={title} onClick={onClick}
+      style={{ pointerEvents: 'auto', border: '1px solid #c7910088', background: '#fff3cf', color: '#141423', borderRadius: 4,
+        cursor: 'pointer', fontFamily: 'monospace', fontSize: 10.5, padding: '1px 6px' }}>{label}</button>
+  )
 
   return (
     <div ref={wrapRef} style={{ position: 'absolute', inset: 0, pointerEvents: 'none', zIndex: 120, overflow: 'hidden' }}>
@@ -301,13 +364,20 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info }) {
           {text && !walking && (
             <div style={{
               position: 'absolute', width: 'max-content', maxWidth: 230,
-              ...(spot.above ? { bottom: SH + 8, left: 0 } : { top: -6, [spot.right ? 'right' : 'left']: SW + 10 }),
+              ...(spot.above ? { bottom: SH + 8, left: 0 } : spot.under ? { top: SH + 8, left: 0 } : { top: -6, [spot.right ? 'right' : 'left']: SW + 10 }),
               background: '#fffdf4', color: '#141423', border: `2px solid ${color}`, borderRadius: 6,
               padding: '6px 22px 6px 9px', fontFamily: 'monospace', fontSize: 11.5, lineHeight: 1.4,
               boxShadow: '0 3px 10px rgba(0,0,0,0.35)',
             }}>
+              {lesson && <div style={{ fontWeight: 'bold', color: '#c79100', fontSize: 10, marginBottom: 2 }}>
+                {lesson.title.toUpperCase()} · STEP {L.idx + 1} OF {lesson.steps.length}</div>}
               {text}
-              <button title="Hide Bolt (turn him back on with HELPER)" onClick={onClose}
+              {lesson && <div style={{ display: 'flex', gap: 4, marginTop: 5 }}>
+                {L.idx > 0 && navBtn('◀ Back', L.back, 'Go back a step')}
+                {L.step?.final ? navBtn('✓ Finish', onLessonEnd, 'End the lesson')
+                  : navBtn('Skip ▶', L.skip, 'Skip this step (if you have already done it)')}
+              </div>}
+              <button title={lesson ? 'Quit the lesson' : 'Hide Bolt (turn him back on with HELPER)'} onClick={lesson ? onLessonEnd : onClose}
                 style={{ position: 'absolute', top: 2, right: 3, pointerEvents: 'auto', border: 'none', background: 'none',
                   cursor: 'pointer', color: '#8a8aa0', fontSize: 12, lineHeight: 1, padding: 2 }}>✕</button>
             </div>

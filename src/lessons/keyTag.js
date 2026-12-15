@@ -1,0 +1,91 @@
+// "Build it with Bolt" — the key tag lesson. Each step: what Bolt says, what he
+// points at, and a loose check on the app (`s` now, `s0` when the step began)
+// that moves the lesson on. Sketch sizes are in sketch px (1 mm = 2 px).
+//
+// point: a data-help name ('ftool-extrude', 'tool-line', 'export-stl'),
+//   'planes' | 'model' | 'field' | 'commit' (main steps bar) | 'tfield' (drawing
+//   tool bar), { tbtn: 'CENTRE' } / { btn: 'Join to body' } (a button by its
+//   text), or { at: [xMm, yMm] } (a spot in the sketch). May be a function of s.
+// sketch: true = only makes sense inside the Extrude sketch.
+
+const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
+const len = l => Math.hypot(l.x2 - l.x1, l.y2 - l.y1)
+const real = a => (a || []).filter(e => !e.ghostRef)
+const lines = s => real(s.lines)
+const circleR = (s, rPx) => real(s.circles).find(c => near(c.r, rPx))
+const roundEnd = s => real(s.arcs).find(a => near(a.r, 20))
+const endNear = (l, p, t = 2) => Math.hypot(l.x1 - p.cx, l.y1 - p.cy) < t || Math.hypot(l.x2 - p.cx, l.y2 - p.cy) < t
+const guideLine = s => { const a = roundEnd(s); return a && lines(s).find(l => near(len(l), 10) && endNear(l, a)) }
+const grew = (s, s0) => s.features.length > s0.features.length
+const outlineCount = s => lines(s).length + real(s.arcs).length
+// Depth step: the box first, then (joining) Join to body, then ✓ Apply.
+const depthPoint = (mm, join) => s => String(s.depthInput).trim() !== String(mm) ? 'field'
+  : join && !s.joinBody ? { btn: 'Join to body' } : 'commit'
+
+export default {
+  id: 'keytag',
+  title: 'Key tag',
+  steps: [
+    { say: 'Let\'s make a key tag! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
+    { say: 'Click the flat sketch plane — the one lying down like a table top.', point: 'planes', done: s => s.sketching },
+
+    // ── the tag: a 70 × 20 rectangle with a round end ──
+    { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
+    { sketch: true, say: 'Click CENTRE — a rectangle drawn out from its middle.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
+    { sketch: true, say: 'Click the origin (where the two axis lines cross). Type 70, press Tab, type 20, press Enter.', point: { at: [0, 0] },
+      done: s => lines(s).filter(l => near(len(l), 140)).length >= 2 && lines(s).filter(l => near(len(l), 40)).length >= 2 },
+    { sketch: true, say: 'Click the CIRCLE tool.', point: 'tool-circle', done: s => s.tool === 'circle' && s.circleMode === 'circle' },
+    { sketch: true, say: 'Click the MIDDLE of the left end (it snaps there). Type 10, press Enter, then click to place it.', point: { at: [-35, 0] }, done: s => !!circleR(s, 20) },
+    { sketch: true, say: 'Click TRIM.', point: 'tool-trim', done: s => s.tool === 'trim' },
+    { sketch: true, say: 'Click the half of the circle INSIDE the rectangle to cut it away.', point: { at: [-25, 0] },
+      done: s => !!roundEnd(s) && !circleR(s, 20) },
+    { sketch: true, say: 'Now click the straight left end line to cut that away too.', point: { at: [-35, 0] },
+      done: s => { const a = roundEnd(s); return !!a && !lines(s).some(l => near(len(l), 40) && near(l.x1, a.cx, 2) && near(l.x2, a.cx, 2)) } },
+
+    // ── the key ring hole, found with a guide line ──
+    { sketch: true, say: 'Click the LINE tool again.', point: 'tool-line', done: s => s.tool === 'line' },
+    { sketch: true, say: 'Click LINE for plain lines.', point: { tbtn: 'LINE' }, done: s => s.lineMode === 'line' },
+    { sketch: true, say: 'Click the centre of the round end (look for the + snap). Type 5, press Tab, type 180, press Enter, then click. This guide line finds the hole\'s spot.',
+      point: { at: [-35, 0] }, done: s => !!guideLine(s) },
+    { sketch: true, say: 'Click the CIRCLE tool.', point: 'tool-circle', done: s => s.tool === 'circle' },
+    { sketch: true, say: 'Click the far END of the guide line. Type 2, press Enter, then click — that\'s the key ring hole.', point: { at: [-40, 0] }, done: s => !!circleR(s, 4) },
+    { sketch: true, say: 'Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
+    { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: { at: [-37.5, 0] }, done: s => !guideLine(s) },
+    { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
+    { say: 'Type 3 in DEPTH, then press ✓ Apply.', point: depthPoint(3, false), done: grew },
+
+    // ── the raised border ──
+    { say: 'Now a raised border. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
+    { say: 'Click the TOP face of your tag.', point: 'model', done: s => s.sketching && s.onFace },
+    { sketch: true, say: 'Click INCLUDE EDGE (bottom of the drawing tools).', point: 'tool-includeedge', done: s => s.tool === 'includeedge' },
+    { sketch: true, say: 'Click the 4 OUTSIDE edges of the top (each lights up when the mouse is on it): the round end, both long sides and the short end.', point: 'model',
+      done: s => s.closed && outlineCount(s) >= 4 },
+    { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
+    { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model',
+      done: (s, s0) => outlineCount(s0) > 0 && outlineCount(s) >= 2 * outlineCount(s0) },
+    { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
+    { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(3, true), done: grew },
+
+    // ── your name ──
+    { say: 'Last part — your name! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
+    { say: 'Click the flat floor in the MIDDLE, inside the border (not the border\'s top).', point: 'model', done: s => s.sketching && s.onFace },
+    { sketch: true, say: 'Click the TEXT tool.', point: 'tool-text', done: s => s.tool === 'text' },
+    { sketch: true, say: 'Type your name in WORDS, and 10 in SIZE (8 for a long name).', point: 'tfield',
+      done: s => !!s.textWords.trim() && s.textWords !== 'RETRO CAD' && parseFloat(s.textSize) <= 12 },
+    { sketch: true, say: 'Click inside the border near the SQUARE end, low down — that\'s where your name starts (its bottom-left).', point: 'model',
+      done: s => real(s.splines).some(sp => sp.textId) },
+    { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
+    { say: 'Type 2 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(2, true), done: grew },
+
+    // ── one body for printing (skips itself when Join to body already did it) ──
+    { say: 'Make it ONE piece for printing: click JOIN, then + JOIN.', done: s => s.bodies <= 1 || s.tool === 'join3d',
+      point: () => document.querySelector('[data-help="fly-join3d"]') ? 'fly-join3d' : 'ftool-join3d' },
+    { say: 'Click every part — the tag and each letter — then press ✓ Join.', point: s => s.joinPicked >= 2 ? 'commit' : 'model',
+      done: s => s.bodies <= 1 },
+
+    // ── print it ──
+    { say: 'Your key tag is built! Click EXPORT STL to save it for the 3D printer.', point: 'export-stl', done: s => s.tool === 'exportstl' },
+    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s0.tool === 'exportstl' && s.tool !== 'exportstl' },
+    { say: 'You made a key tag! Print it, or change the sizes and make another.', final: true },
+  ],
+}

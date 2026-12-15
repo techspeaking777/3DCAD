@@ -54,6 +54,7 @@ import {
 } from './draw/ToolIcons.jsx'
 import { glowStroke, glowFill } from './draw/vectorTheme.js'
 import HelperBot, { boltIconUrl } from './ui/HelperBot.jsx'
+import keyTagLesson from './lessons/keyTag.js'
 import { resamplePolyline, projectedProfilePlane, dedupePoints3d, smoothPoints3d } from './tools/sweepProject.js'
 
 // Vector-arcade icons for the six 3D solid-op sidebar tools (see
@@ -2179,6 +2180,22 @@ const App3D = forwardRef(function App3D(props, ref) {
   // Bolt the helper robot (ui/HelperBot.jsx) — on by default, remembered per computer.
   const [helperOn, setHelperOnState] = useState(() => { try { return localStorage.getItem('retrocad.helper') !== 'off' } catch { return true } })
   const setHelperOn = on => { setHelperOnState(on); try { localStorage.setItem('retrocad.helper', on ? 'on' : 'off') } catch { /* private mode */ } }
+  // "Build it with Bolt" lesson running (src/lessons/), or null. A lesson starts
+  // on an empty file: with work on screen, LEARN reloads into a new file
+  // (sessionStorage carries which lesson) — the same clean slate as NEW.
+  const [lesson, setLesson] = useState(() => {
+    try { return sessionStorage.getItem('retrocad.lesson') === keyTagLesson.id ? keyTagLesson : null } catch { return null }
+  })
+  useEffect(() => { try { sessionStorage.removeItem('retrocad.lesson') } catch { /* private mode */ } }, [])
+  useEffect(() => { if (lesson && !helperOn) setHelperOn(true) }, [lesson])   // eslint-disable-line react-hooks/exhaustive-deps
+  function startLesson() {
+    if (lesson) { setLesson(null); return }
+    if (features.length === 0 && solids.length === 0) { setLesson(keyTagLesson); return }
+    if (window.confirm('Start the Key tag lesson in a new file? Everything on screen is cleared — save first if you want to keep it.')) {
+      try { sessionStorage.setItem('retrocad.lesson', keyTagLesson.id) } catch { /* private mode */ }
+      window.location.reload()
+    }
+  }
   // Model health readout (Ctrl+Shift+H) — a developer view of how each body is
   // built; see the worker's shapeHealthOf. Never saved.
   const [healthOpen,setHealthOpen]=useState(false)
@@ -16300,6 +16317,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                       const flyoutOpen = opFlyout?.id === id
                       return (
                         <button key={id}
+                          data-help={`ftool-${id}`}
                           data-opflyout={op ? '1' : undefined}
                           title={op ? `${label} — click to choose add (+) or cut (−)` : label}
                           onClick={e => {
@@ -16338,7 +16356,7 @@ const App3D = forwardRef(function App3D(props, ref) {
               const op = SHAPE_OPS[opFlyout.id]
               const pick = toolId => { setOpFlyout(null); activateSolidTool(toolId) }
               const optBtn = (toolId, sign, text, color) => (
-                <button key={toolId} onClick={() => pick(toolId)} title={text}
+                <button key={toolId} data-help={`fly-${toolId}`} onClick={() => pick(toolId)} title={text}
                   style={{...btnBase, flexDirection:'column', gap:1, width:84, height:92, position:'relative',
                     background:'transparent', outline:`1px solid ${color}88`, outlineOffset:'-2px'}}>
                   <span style={{position:'absolute',top:4,left:7,fontSize:18,lineHeight:1,fontFamily:'monospace',fontWeight:'bold',color}}>{sign}</span>
@@ -16428,7 +16446,7 @@ const App3D = forwardRef(function App3D(props, ref) {
               <span style={{color:'#555',fontFamily:'monospace',fontSize:9,
                 textTransform:'uppercase',letterSpacing:'0.1em',marginRight:2}}>Edit</span>
               {editConfig.map(([t,Icon,title,activeColor])=>(
-                <button key={t}
+                <button key={t} data-help={`tool-${t}`}
                   onClick={()=>pickSketchTool(t)}
                   title={title}
                   style={{...btnBase,background:tool===t?activeColor+'33':'transparent',
@@ -16444,7 +16462,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                 textTransform:'uppercase',letterSpacing:'0.1em',marginRight:2}}>Modify</span>
               {modifyConfig.map(([t,Icon,title,activeColor])=>(
                 <div key={t} style={{position:'relative'}}>
-                  <button
+                  <button data-help={`tool-${t}`}
                     onClick={()=>pickSketchTool(t)}
                     title={title}
                     style={{...btnBase,background:tool===t?activeColor+'33':'transparent',
@@ -16516,7 +16534,7 @@ const App3D = forwardRef(function App3D(props, ref) {
               </button>
               {/* Export STL — the most-used export (3D printing), so it sits up
                   here with Measure/Face DXF instead of in the bottom file bar. */}
-              <button onClick={activateExportSTLTool}
+              <button onClick={activateExportSTLTool} data-help="export-stl"
                 title="Export STL — click bodies in the 3D view to choose which ones to export (none selected = export all)"
                 style={{...btnBase,background: tool==='exportstl' ? '#4CAF5033' : 'transparent',
                   outline: tool==='exportstl' ? '2px solid #4CAF50' : '1px solid #2a2a4a',
@@ -16577,7 +16595,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                 letterSpacing:'0.06em'}}>X-RAY</span>
             </button>
             <button title={helperOn ? 'Hide Bolt the helper' : 'Show Bolt the helper — he walks you through each tool'}
-              onClick={()=>setHelperOn(!helperOn)}
+              onClick={()=>{ if (helperOn) setLesson(null); setHelperOn(!helperOn) }}
               style={{...btnBase,background: helperOn ? '#FFC10722' : 'transparent',
                 outline: helperOn ? '2px solid #FFC107' : '1px solid #2a2a4a',
                 outlineOffset:'-2px',flexDirection:'column',gap:2,
@@ -16587,6 +16605,18 @@ const App3D = forwardRef(function App3D(props, ref) {
               <span style={{fontSize:9,fontFamily:'monospace',color: helperOn ? '#FFC107' : '#6688aa',
                 letterSpacing:'0.06em'}}>HELPER</span>
             </button>
+            {(!sketchMode || lesson) && (
+              <button title={lesson ? 'Stop the lesson' : 'Learn: build a key tag step by step with Bolt'}
+                onClick={startLesson}
+                style={{...btnBase,background: lesson ? '#FFC10722' : 'transparent',
+                  outline: lesson ? '2px solid #FFC107' : '1px solid #2a2a4a',
+                  outlineOffset:'-2px',flexDirection:'column',gap:2,
+                  width:'auto',padding:'0 8px',height:52}}>
+                <span style={{fontSize:20,lineHeight:'27px',color:'#FFC107'}}>🎓</span>
+                <span style={{fontSize:9,fontFamily:'monospace',color: lesson ? '#FFC107' : '#6688aa',
+                  letterSpacing:'0.06em'}}>{lesson ? 'STOP' : 'LEARN'}</span>
+              </button>
+            )}
             {/* FINISH SKETCH — a plain sketch only; inside a feature tool, Cancel and
                 Finish sketch are in the step ribbon (sketchFinishActions). */}
             {sketchMode && !(extrudeTool || loftState || sweepState || springState) && (
@@ -16612,7 +16642,23 @@ const App3D = forwardRef(function App3D(props, ref) {
           outlineOffset: '-3px',
         }}>
           {helperOn && <HelperBot viewportRef={viewport3dRef} featureCount={features.length} onClose={() => setHelperOn(false)}
+            lesson={lesson} onLessonEnd={() => setLesson(null)}
             info={{
+              // What a lesson step's check reads (src/lessons/keyTag.js).
+              lesson: lesson ? {
+                features, extrudeTool, extrudeStep: extrudeState ? 3 : sketchMode ? 2 : 1,
+                sketching: sketchMode, onFace: !!(activePlane && typeof activePlane === 'object' && activePlane.worldToSketch),
+                tool, lineMode, circleMode, lines, circles, arcs, splines, closed: helperSketch.closed,
+                depthInput: extrudeState?.depthInput ?? '', joinBody: !!extrudeState?.joinBody,
+                textWords, textSize: textSizeMm,
+                bodies: solids.filter(b => !b.hidden).length, joinPicked: joinSel.length,
+                toScreen: (x, y) => {
+                  const plane = activePlaneRef.current
+                  if (!plane) return null
+                  const isFace = typeof plane === 'object' && plane.worldToSketch
+                  return viewport3dRef.current?.sketchToScreen?.(x, y, isFace ? 'face' : plane, isFace ? plane : null) || null
+                },
+              } : null,
               sketching: sketchMode,
               hasAxis: sketchMode && lines.some(l => l.style === 'axis' && !l.ghostRef),
               hasSketch: sketchMode && (lines.some(l => l.style !== 'axis' && !l.ghostRef) || circles.some(c => !c.ghostRef) || arcs.some(a => !a.ghostRef) || splines.some(s => !s.ghostRef)),

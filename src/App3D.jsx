@@ -1518,7 +1518,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                 <div style={{display:'flex', gap:2, flexShrink:0}}>
                   {isBodyOwner && (
                     <button
-                      title={isBodyHidden?'Hidden — click to show body':'Hide body'}
+                      data-help={`eye-${feat.name}`} title={isBodyHidden?'Hidden — click to show body':'Hide body'}
                       onClick={e=>{e.stopPropagation(); onToggleBodyVisible(feat.id)}}
                       style={{background:'none',border:'none',cursor:'pointer',
                         padding:'2px 3px', display:'flex', alignItems:'center'}}
@@ -2543,6 +2543,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   // viewTransform kept as a dummy so existing helper functions that read .scale
   // continue to work — we sync .scale from the Three.js camera via onScaleChange.
   const [viewTransform,setViewTransform]=useState({x:0,y:0,scale:1})
+  // Last view-cube click, for lesson checks ("click TOP on the view cube").
+  const [cubeView,setCubeView]=useState({view:null,n:0})
   const [canvasSize,setCanvasSize]=useState({w:window.innerWidth,h:window.innerHeight})
   const rootDivRef=useRef(null)
   // The div that directly wraps <Viewport3D> (flex:1, no padding/border) — its
@@ -16022,6 +16024,11 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (!startPoint&&!circleCenter&&!deferredTangent&&!circleTanA) return
     if (tool==='line'&&startPoint){
       if (e.key==='Enter'||e.key==='Return'){
+        // Typed numbers not locked yet (typing went to the page, not the
+        // ribbon box — every segment after the first): Enter locks them.
+        if ((dimInput&&parseFloat(dimInput)>0&&!dimLocked)||(angleInput&&parseFloat(angleInput)>=0&&!angleLocked)){
+          e.preventDefault();applyDimAngleLock();setFocusField('dim');return
+        }
         // Finish the chain where it stands — every segment placed so far
         // stays, just stop extending it. Nothing to commit here: each
         // segment was already committed as it was placed.
@@ -16695,6 +16702,10 @@ const App3D = forwardRef(function App3D(props, ref) {
                 filletPicked2d: filletSel.length, drawing: !!startPoint,
                 // Move/Copy: a body picked, Move or Copy, Snap Move step (0 off, 1 from-point, 2 to-point).
                 movePicked: moveCopy3dSel != null, moveMode: moveCopy3dMode, snapStep: moveCopy3dSnapStep,
+                // Sketch Mirror: lines picked, Done selecting pressed, mirror line's first point clicked.
+                // View cube: last face / ⌂ clicked, and how many clicks so far.
+                cubeView: cubeView.view, cubeClicks: cubeView.n,
+                mirrorPicked: mirrorSel.length, mirrorReady: mirrorAccepted, mirrorP1: !!mirrorP1,
                 // Where the face was clicked, and where the origin's axis meets the face, in
                 // this sketch's mm (a lesson can stand Bolt in the quarter that was clicked).
                 facePick: (sketchMode && activePlane?.worldToSketch && activePlane.point)
@@ -16734,8 +16745,8 @@ const App3D = forwardRef(function App3D(props, ref) {
             <div style={{position:'absolute',top:'calc(var(--ribbon-h, 0px) + var(--tool-ribbon-h, 0px) + 8px)',right:8,zIndex:5,
               display:'flex',flexDirection:'column',alignItems:'center',gap:6}}>
               <ViewCube getAxes={getViewCubeAxes}
-                onSnap={(dir,up)=>viewport3dRef.current?.snapToView(dir,up)}
-                onHome={()=>viewport3dRef.current?.snapToIsometric()}/>
+                onSnap={(dir,up,id)=>{ viewport3dRef.current?.snapToView(dir,up); setCubeView(v => ({ view: id, n: v.n + 1 })) }}
+                onHome={()=>{ viewport3dRef.current?.snapToIsometric(); setCubeView(v => ({ view: 'home', n: v.n + 1 })) }}/>
               {/* Rotate / Pan / Zoom — click one, then left-drag in the view.
                   Click it again (or press Esc) to go back to normal tools. */}
               <div style={{display:'flex',gap:4}}>

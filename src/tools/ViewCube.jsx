@@ -120,9 +120,9 @@ export default function ViewCube({ getAxes, onSnap, onHome, size = 96, accent = 
           // Fade faces that are edge-on so the label doesn't crowd the cube.
           const labelOpacity = Math.min(1, f.facing * 2.2)
           return (
-            <g key={f.id} style={{ cursor: 'pointer' }}
+            <g key={f.id} style={{ cursor: 'pointer' }} data-help={`cube-${f.id}`}
               onMouseEnter={() => setHover(f.id)} onMouseLeave={() => setHover(null)}
-              onClick={e => { e.stopPropagation(); onSnap?.(f.dir, f.up) }}>
+              onClick={e => { e.stopPropagation(); onSnap?.(f.dir, f.up, f.id) }}>
               <polygon points={pts.map(p => `${p.x},${p.y}`).join(' ')}
                 fill={isHover ? accent : '#1b2740'}
                 fillOpacity={isHover ? 0.55 : 0.88}
@@ -146,7 +146,7 @@ export default function ViewCube({ getAxes, onSnap, onHome, size = 96, accent = 
           const b2 = [cx - ar.sx * arrowSize * 0.5 - px * arrowSize, cy - ar.sy * arrowSize * 0.5 - py * arrowSize]
           return (
             <g key={ar.id} style={{ cursor: 'pointer' }}
-              onClick={e => { e.stopPropagation(); onSnap?.(ar.target.dir, arrowUp(ar.target, axes)) }}>
+              onClick={e => { e.stopPropagation(); onSnap?.(ar.target.dir, arrowUp(ar.target, axes), ar.target.id) }}>
               {/* Generous invisible hit area so the small arrow is easy to click. */}
               <circle cx={cx} cy={cy} r={arrowSize * 1.8} fill="transparent"/>
               <polygon points={`${tip} ${b1} ${b2}`} fill={accent} stroke="#0d0d1a" strokeWidth="0.8">
@@ -157,7 +157,7 @@ export default function ViewCube({ getAxes, onSnap, onHome, size = 96, accent = 
         })}
       </svg>
 
-      <button title="Home — isometric view" onClick={e => { e.stopPropagation(); onHome?.() }}
+      <button data-help="cube-home" title="Home — isometric view" onClick={e => { e.stopPropagation(); onHome?.() }}
         style={{
           position: 'absolute', top: -6, left: -10, width: 22, height: 22, padding: 0,
           background: '#0d0d1acc', border: `1px solid ${accent}88`, borderRadius: 5,

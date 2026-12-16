@@ -3485,6 +3485,11 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
         return
       }
       if (e.key==='Enter'||e.key==='Return'){
+        // Typed numbers not locked yet (typing went to the page, not the
+        // ribbon box — every segment after the first): Enter locks them.
+        if ((dimInput&&parseFloat(dimInput)>0&&!dimLocked)||(angleInput&&parseFloat(angleInput)>=0&&!angleLocked)){
+          e.preventDefault();applyDimAngleLock();setFocusField('dim');return
+        }
         e.preventDefault();resetDrawState();return
       }
     }

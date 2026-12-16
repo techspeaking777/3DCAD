@@ -766,6 +766,13 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       }
       return arrowPick
     }
+    // Dev: a lesson spot (world mm) → page px, for driving lessons in tests.
+    if (import.meta.env.DEV) window.__toScreen = (x, y, z) => {
+      const cam = stateRef.current?.camera, r = mountRef.current?.getBoundingClientRect()
+      if (!cam || !r) return null
+      const v = new THREE.Vector3(x, y, z).multiplyScalar(LGLOW).project(cam)
+      return { x: r.left + (v.x + 1) / 2 * r.width, y: r.top + (-v.y + 1) / 2 * r.height }
+    }
     const syncLessonArrow = now => {
       const el = lessonArrowElRef.current; if (!el) return
       const spec = lessonArrowRef.current, cam = stateRef.current?.camera

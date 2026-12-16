@@ -208,7 +208,12 @@ function lessonPlace(spec, rib, toolRib, box, viewport, below, atPlanes, atModel
     el = [...(root?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === (spec.tbtn || spec.btn))
   }
   if (!el) return null
-  const r = el.getBoundingClientRect()
+  let r = el.getBoundingClientRect()
+  // A button scrolled out of its column (short screens: Include Edge, Mirror…): scroll it into sight.
+  let sp = el.parentElement
+  while (sp && sp !== document.body && !/(auto|scroll)/.test(getComputedStyle(sp).overflowY)) sp = sp.parentElement
+  const vis = sp && sp !== document.body ? sp.getBoundingClientRect() : { top: 0, bottom: window.innerHeight }
+  if (r.top < vis.top - 4 || r.bottom > vis.bottom + 4) { el.scrollIntoView({ block: 'nearest' }); r = el.getBoundingClientRect() }
   // A Feature / Drawing tool button left of the view: stand at the left edge pointing at it.
   if (r.right <= box.left + 4) return { x: 6, y: r.top + r.height / 2 - box.top - SH / 2 + 4, pose: 'side', flip: true }
   return below(el)
@@ -245,6 +250,7 @@ function useLesson(lesson, info) {
   useEffect(() => { setIdx(0); s0.current = null }, [lesson])
   useEffect(() => {
     if (!lesson || !info) return
+    if (import.meta.env.DEV) window.__lessonS = info   // dev: inspect what the step checks read
     if (!s0.current) s0.current = info
     const step = lesson.steps[idx]
     // An absolute index (not i => i + 1): a second render before this one lands must not skip a step.

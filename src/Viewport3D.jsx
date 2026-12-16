@@ -1706,11 +1706,13 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
 
     // Frame a set of world points (the sketch fit — App3D fitSketch): measured
     // in camera space like zoomToFit, so it works on any sketch plane.
-    // insetBottomPx: screen pixels covered at the bottom (the sketch step bar),
-    // so the fit lands in the part of the view that is actually visible.
+    // The steps bars over the top of the view (--ribbon-h + --tool-ribbon-h) and
+    // insetBottomPx are left out, so the fit lands in the part that is actually visible.
     zoomToWorldPoints(pts, { insetBottomPx = 0 } = {}) {
       const s=stateRef.current; if (!s||!pts?.length) return
       const {camera,controls}=s
+      const cs=getComputedStyle(s.renderer.domElement)
+      const insetTopPx=(parseFloat(cs.getPropertyValue('--ribbon-h'))||0)+(parseFloat(cs.getPropertyValue('--tool-ribbon-h'))||0)
       camera.updateMatrixWorld()
       const view=camera.matrixWorldInverse
       let minX=Infinity,maxX=-Infinity,minY=Infinity,maxY=-Infinity,sumZ=0
@@ -1724,10 +1726,11 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       const W=Math.max(maxX-minX,1), H=Math.max(maxY-minY,1)
       const aspect=camera.right/camera.top
       const hPx=s.renderer.domElement.clientHeight||1
-      const visible=Math.max(0.3,1-insetBottomPx/hPx)
+      const visible=Math.max(0.3,1-(insetTopPx+insetBottomPx)/hPx)
       const frustHNew=Math.max(W/(2*aspect),H/(2*visible))*1.3
-      // Lower the camera centre so the content sits in the middle of the visible part.
-      const centre=new THREE.Vector3((minX+maxX)/2,(minY+maxY)/2-(1-visible)*frustHNew,sumZ/pts.length).applyMatrix4(camera.matrixWorld)
+      // Move the camera centre so the content sits in the middle of the visible part.
+      const shiftUp=visible>0.3?(insetTopPx-insetBottomPx)/hPx*frustHNew:0
+      const centre=new THREE.Vector3((minX+maxX)/2,(minY+maxY)/2+shiftUp,sumZ/pts.length).applyMatrix4(camera.matrixWorld)
       camera.left=-frustHNew*aspect; camera.right=frustHNew*aspect
       camera.top=frustHNew; camera.bottom=-frustHNew
       camera.zoom=1

@@ -2618,7 +2618,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (!(x1>=x0)) return false
     const planeId=typeof plane==='string'?plane:null
     const facePlane=typeof plane==='object'?plane:null
-    vp.zoomToWorldPoints([[x0,y0],[x1,y0],[x1,y1],[x0,y1]].map(([x,y])=>vp.sketchToWorld(x,y,planeId,facePlane)),{insetBottomPx:100})   // the step bar covers the bottom
+    vp.zoomToWorldPoints([[x0,y0],[x1,y0],[x1,y1],[x0,y1]].map(([x,y])=>vp.sketchToWorld(x,y,planeId,facePlane)),{insetBottomPx:20})   // the steps bars at the top are left out by zoomToWorldPoints
     return true
   }
 
@@ -16673,6 +16673,8 @@ const App3D = forwardRef(function App3D(props, ref) {
                 textWords, textSize: textSizeMm,
                 bodies: solids.filter(b => !b.hidden).length, joinPicked: joinSel.length,
                 filletPicked: fillet3dSel.length, filletRadius: fillet3dRadiusInput,
+                // Sketch Fillet's picked lines, and a line chain still being drawn.
+                filletPicked2d: filletSel.length, drawing: !!startPoint,
                 // Where the face was clicked, and where the origin's axis meets the face, in
                 // this sketch's mm (a lesson can stand Bolt in the quarter that was clicked).
                 facePick: (sketchMode && activePlane?.worldToSketch && activePlane.point)

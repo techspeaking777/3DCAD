@@ -268,7 +268,7 @@ const CHEERS = {
   'move/copy': 'There it goes!',
 }
 
-function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLessonEnd, lessonMenu }) {
+function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLessonEnd, onLessonStarter, lessonMenu }) {
   const infoRef = useRef(info)
   infoRef.current = info
   // Lesson mode: the step's line and pointer replace the normal ones.
@@ -456,6 +456,7 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
       {text}
       {lesson && <div style={{ display: 'flex', gap: 4, marginTop: 5 }}>
         {L.idx > 0 && navBtn('◀ Back', L.back, 'Go back a step')}
+        {L.step?.starter && navBtn(L.step.starter.label, () => onLessonStarter?.(L.step.starter.url), 'Open our finished copy of the last part')}
         {L.step?.final ? navBtn('✓ Finish', () => onLessonEnd(true), 'End the lesson')
           : navBtn('Skip ▶', L.skip, 'Skip this step (if you have already done it)')}
       </div>}

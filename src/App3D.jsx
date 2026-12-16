@@ -2205,7 +2205,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   }
   function startLesson(l) {
     setLessonMenu(false)
-    if (features.length === 0 && solids.length === 0) { setLesson(l); return }
+    // A later part (Phone holder 2/3…) carries on from the work on screen.
+    if (l.continues || (features.length === 0 && solids.length === 0)) { setLesson(l); return }
     if (window.confirm(`Start the ${l.title} lesson in a new file? Everything on screen is cleared — save first if you want to keep it.`)) {
       try { sessionStorage.setItem('retrocad.lesson', l.id) } catch { /* private mode */ }
       window.location.reload()
@@ -3748,6 +3749,23 @@ const App3D = forwardRef(function App3D(props, ref) {
     const broken = [...brokenRef.current].map(([id, reason]) => ({ name: data.features.find(f => f.id === id)?.name || String(id), reason }))
     return { totalMs, featureCount: data.features.length, rebuilt: report.features, broken,
       bodies: health.map(h => ({ ...h, name: nameOf(h.solidId) })), fallbacks }
+  }
+
+  // A lesson's starter file (public/lessons/…): our finished copy of the last part, opened
+  // like a project but with no file handle or cloud id (the student saves it themselves).
+  // Dev: the project's recipe as saved text (how the lesson starter files are made).
+  if (import.meta.env.DEV) window.__projectText = () => serializeProject(features, solids, props.getSheetData?.())
+  async function loadLessonStarter(url) {
+    if ((features.length || solids.length) && !window.confirm('Open our copy of the last part? Everything on screen is replaced — save first if you want to keep it.')) return
+    try {
+      const res = await fetch(import.meta.env.BASE_URL + url)
+      if (!res.ok) throw new Error('missing')
+      const projectData = parseProjectData(JSON.parse(await res.text()))
+      resetAllToolState()
+      projectFileHandleRef.current = null; cloudProjectIdRef.current = null
+      autosaveBaseRef.current = { local: null, cloud: null }
+      await applyLoadedProject(projectData)
+    } catch { setLoadError('Could not open the lesson\'s starter file.') }
   }
 
   async function applyLoadedProject({ features: newFeatures, sheet, snapshots }) {
@@ -16661,7 +16679,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           outlineOffset: '-3px',
         }}>
           {helperOn && <HelperBot viewportRef={viewport3dRef} featureCount={features.length} onClose={() => setHelperOn(false)}
-            lesson={lesson} onLessonEnd={endLesson}
+            lesson={lesson} onLessonEnd={endLesson} onLessonStarter={loadLessonStarter}
             lessonMenu={lessonMenu && !lesson ? { lessons: LESSONS, done: lessonsDone, onPick: startLesson, onClose: () => setLessonMenu(false) } : null}
             info={{
               // What a lesson step's check reads (src/lessons/keyTag.js).
@@ -16675,6 +16693,8 @@ const App3D = forwardRef(function App3D(props, ref) {
                 filletPicked: fillet3dSel.length, filletRadius: fillet3dRadiusInput,
                 // Sketch Fillet's picked lines, and a line chain still being drawn.
                 filletPicked2d: filletSel.length, drawing: !!startPoint,
+                // Move/Copy: a body picked, Move or Copy, Snap Move step (0 off, 1 from-point, 2 to-point).
+                movePicked: moveCopy3dSel != null, moveMode: moveCopy3dMode, snapStep: moveCopy3dSnapStep,
                 // Where the face was clicked, and where the origin's axis meets the face, in
                 // this sketch's mm (a lesson can stand Bolt in the quarter that was clicked).
                 facePick: (sketchMode && activePlane?.worldToSketch && activePlane.point)

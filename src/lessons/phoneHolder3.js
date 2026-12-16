@@ -42,7 +42,9 @@ const SLOT = { p1: fl(7, 7), p2: fl(7, 30), p3: fl(0, 30), slant: fl(3.5, 3.5), 
 const NOTCH_EDGES = [[50, -27.7, 49.4], [70, -27.7, 49.4]]
 
 // Draw half a shape, then Mirror it across its middle line (top first, then bottom).
-const mirrorSteps = (pick, top, bottom, what) => [
+// Then DELETE the middle line (midPx long, middle at mid) — left in, it splits the
+// shape into two halves and only one of them gets cut.
+const mirrorSteps = (pick, top, bottom, what, mid, midPx) => [
   { sketch: true, say: 'Click MIRROR (Modify).', point: 'tool-mirror', done: s => s.tool === 'mirror' },
   { sketch: true, say: s => s.mirrorPicked >= pick.length ? 'Press ✓ Done selecting.'
       : `Click the ${what} lines one by one (not the middle line).`,
@@ -50,6 +52,8 @@ const mirrorSteps = (pick, top, bottom, what) => [
     click: s => pick[s.mirrorPicked] || null, done: s => s.mirrorReady },
   { sketch: true, say: s => !s.mirrorP1 ? 'Now the mirror line: click the TOP end of the middle line…' : '…then its BOTTOM end.',
     point: 'model', click: s => !s.mirrorP1 ? top : bottom, done: (s, s0) => outline(s) >= outline(s0) + pick.length },
+  { sketch: true, say: 'The middle line splits it in two. Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
+  { sketch: true, say: 'Click the middle line to delete it — one whole shape is left.', point: 'model', click: mid, done: s => count(s, midPx) === 0 },
 ]
 
 export default {
@@ -71,7 +75,7 @@ export default {
       point: 'model', click: [60, -60, 10], done: s => count(s, 20) >= 1 },
     { sketch: true, say: 'Type 7, Tab, 0, ' + typed + ' — along the bottom.', point: 'model', click: [63.5, -60, 0], done: s => count(s, 14) >= 1 },
     { sketch: true, say: 'Click the TOP of the first line — half a V.', point: 'model', click: [60, -60, 10], done: s => s.closed && !s.drawing },
-    ...mirrorSteps([[63.5, -60, 0], [63.5, -60, 5]], [60, -60, 10], [60, -60, 0], 'bottom and slanted'),
+    ...mirrorSteps([[63.5, -60, 0], [63.5, -60, 5]], [60, -60, 10], [60, -60, 0], 'bottom and slanted', [60, -60, 5], 20),
     { sketch: true, say: 'A full V! Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 170 in DEPTH — right through the base. Press ✓ Apply.', point: depthPoint(170), done: grew },
 
@@ -88,7 +92,7 @@ export default {
     { sketch: true, say: 'Type 23, Tab, 90, ' + typed + ' — up past the front edge.', point: 'model', click: SLOT.p1, done: s => count(s, 46) >= 1 },
     { sketch: true, say: 'Type 7, Tab, 180, ' + typed + '.', point: 'model', click: SLOT.p2, done: s => count(s, 14) >= 1 },
     { sketch: true, say: 'Click where you started (the middle of the bottom edge) — half a slot.', point: 'model', click: [60, -33, 38.1], done: s => s.closed && !s.drawing },
-    ...mirrorSteps([SLOT.slant, SLOT.side, SLOT.top], SLOT.p3, [60, -33, 38.1], 'three outside'),
+    ...mirrorSteps([SLOT.slant, SLOT.side, SLOT.top], SLOT.p3, [60, -33, 38.1], 'three outside', fl(0, 15), 60),
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 50 in DEPTH — through the stand AND the base, into the groove. Press ✓ Apply.', point: depthPoint(50), done: grew },
     { say: 'Click ⌂ on the view cube to go back to the normal view.', point: 'cube-home',

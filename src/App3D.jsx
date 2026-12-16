@@ -8655,6 +8655,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       solidId: newSolidId, sourceSolidId: solid.id, base, ops, ...workerParams,
     })
     const group = replicadMeshToThree(meshData, solid.color, newSolidId)
+    if (!asPattern && !patternRec) return addCopyAsOwnBody(solid, feat, newSolidId, group, newTransform, nameFn(feat))
     const newFeatId = `${feat.id}-copy-${newSolidId}`
     setSolids(prev => [...prev, { ...solid, id: newSolidId, group, transform: newTransform }])
     const copyFeat = {
@@ -8665,6 +8666,42 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (asPattern) { copyFeat.patternOf = feat.id; copyFeat.patternStep = [workerParams] }
     if (patternRec) { copyFeat.patternId = patternRec.id; copyFeat.groupId = patternRec.groupId }
     setFeatures(prev => [...prev, copyFeat])
+    return newSolidId
+  }
+
+  // A Move/Rotate COPY is its own body with its own tree row: its own group, and
+  // its own copies of the original's cuts / fillets / shells (same recipe, its
+  // own transform), so editing or deleting either never touches the other.
+  // Joins, mirrors, imports and pattern copies can't be cloned step by step —
+  // they come in as a fixed shape (STEP, like an imported body).
+  async function addCopyAsOwnBody(solid, feat, newSolidId, group, newTransform, baseName) {
+    let name = baseName
+    for (let n = 2; features.some(f => f.name === name); n++) name = `${baseName} ${n}`
+    const fixedShape = ['join', 'mirror', 'import'].includes(feat.operation) || feat.patternStep || feat.patternOf != null
+    if (fixedShape) {
+      const stepText = (await cadEngine.shapeToStep({ solidId: newSolidId })).stepTexts?.[0]
+      if (!stepText) throw new Error('the copy could not be saved as a shape')
+      setSolids(prev => [...prev, { id: newSolidId, group, operation: 'import', stepText, color: solid.color }])
+      setFeatures(prev => [...prev, { id: `import-${newSolidId}`, type: 'extrude', operation: 'import', name, solidId: newSolidId, color: solid.color, stepText }])
+      return newSolidId
+    }
+    const groups = new Map()
+    const ownGroup = g => {
+      if (!g) return g
+      if (!groups.has(g)) groups.set(g, `${g.split('-')[0]}-copy-${newSolidId}-${groups.size}`)
+      return groups.get(g)
+    }
+    const onCopy = fp => fp?.solidId === solid.id ? Object.assign(Object.create(Object.getPrototypeOf(fp)), fp, { solidId: newSolidId }) : fp
+    const copyFeat = { ...feat, id: `${feat.id}-copy-${newSolidId}`, solidId: newSolidId, name, groupId: ownGroup(feat.groupId),
+      transform: newTransform, joinedInto: undefined }
+    const steps = features.filter(f => f.solidId === solid.id && !isBodyOwner(f) && (f.operation === 'cutout' || f.type === 'fillet' || f.type === 'shell'))
+      .map(f => {
+        const c = { ...f, id: `${f.id}-copy-${newSolidId}`, solidId: newSolidId, name: `${f.name} Copy`, groupId: ownGroup(f.groupId), facePlane: onCopy(f.facePlane) }
+        delete c.patternId
+        return c
+      })
+    setSolids(prev => [...prev, { ...solid, id: newSolidId, group, transform: newTransform }])
+    setFeatures(prev => [...prev, copyFeat, ...steps])
     return newSolidId
   }
 

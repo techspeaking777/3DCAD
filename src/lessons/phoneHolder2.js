@@ -7,8 +7,7 @@
 //          end (x −100..−40, z 20..40) — the stand fills the right end
 //   copy   Snap Move from the tray's front-left top corner to its front-right
 //          one → the second tray at x −40..20
-//   join   base + both trays (the copy shares the tray's group, so one click
-//          picks both; the stand stays its own body)
+//   join   base + both trays (click each piece; the stand stays its own body)
 // World spots are mm, z up; front = −y.
 
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
@@ -61,7 +60,7 @@ export default {
     // ── one piece ──
     { say: 'Make the base and trays ONE piece: click JOIN, then + JOIN.', done: s => s.tool === 'join3d',
       point: () => document.querySelector('[data-help="fly-join3d"]') ? 'fly-join3d' : 'ftool-join3d' },
-    { say: s => s.joinPicked >= 3 ? 'Press ✓ Join.' : 'Click the base, then a tray — both trays light up (the copy belongs with it). Not the stand: it prints on its own.',
+    { say: s => s.joinPicked >= 3 ? 'Press ✓ Join.' : 'Click the base, then each tray. Not the stand: it prints on its own.',
       point: s => s.joinPicked >= 3 ? 'commit' : 'model',
       glow: s => s.joinPicked >= 3 ? null : { at: [[-70, -60, 10], [-70, -60, 30], [-10, -60, 30]] },
       click: s => s.joinPicked >= 3 ? null : [[-70, -60, 10], [-70, -60, 34], [-10, -60, 34]][s.joinPicked],

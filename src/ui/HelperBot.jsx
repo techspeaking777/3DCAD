@@ -29,7 +29,6 @@ const SPRITES = {
   yay:  [...armUp(armUp(HEAD, 14), 1), ...BODY_YAY, ...LEGS],
 }
 const PX = 3, SW = 16 * PX, SH = 20 * PX
-const PARK_KEY = 'retrocad.bubbleAt'
 let spriteUrls = null
 function sprites() {
   if (spriteUrls) return spriteUrls
@@ -399,10 +398,12 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   else if (!rib && featureCount === 0 && !lesson && !lessonMenu) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
   const color = lesson ? '#FFC107' : rib?.color || '#FFC107'
 
-  // The bubble can be dragged anywhere in the view; it then stays put (remembered) while Bolt walks. ↩ puts it back.
-  const [parked, setParked] = useState(() => { try { return JSON.parse(localStorage.getItem(PARK_KEY)) || null } catch { return null } })
+  // The bubble can be dragged out of the way; the next step brings it back beside Bolt (↩ does it now).
+  const [parked, setParked] = useState(null)
+  const stepKey = lesson ? `${lesson.id}:${L.idx}` : `${rib?.op}|${rib?.step}`
+  useEffect(() => { setParked(null) }, [stepKey])
   const bubbleRef = useRef(null)
-  const park = p => { setParked(p); try { if (p) localStorage.setItem(PARK_KEY, JSON.stringify(p)); else localStorage.removeItem(PARK_KEY) } catch { /* private mode */ } }
+  const park = setParked
   const startDrag = e => {
     if (e.button !== 0 || e.target.closest('button')) return
     const wrap = wrapRef.current?.getBoundingClientRect(), r = bubbleRef.current?.getBoundingClientRect()

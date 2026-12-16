@@ -15,8 +15,7 @@
 //           mirrored; cut 50 → through the stand and base into the groove; ⌂ after
 //   notch   centred rectangle 20 × 30 on the middle of the lip front face's top
 //           edge (y −51.4 z 57.8) → 3 below its bottom edge; cut 30
-//   fillets R2 on the notch's two edges up the front leg; R5 on the 8 inside
-//           tray corners (stand hidden with its eye first — it hides tray 2's)
+//   fillets R5 on the 8 inside tray corners (stand hidden with its eye first — it hides tray 2's)
 // World spots are mm, z up; front = −y.
 
 const near = (a, b, t = 1.5) => Math.abs(a - b) <= t
@@ -38,8 +37,6 @@ const CORNERS = [[10, 50, 32], [-30, 50, 32], [-50, 50, 32], [-90, 50, 32], [10,
 const fl = (a, b) => [60 + SLOT_X * a, -33 - 0.905 * b, 38.1 + 0.425 * b]
 const SLOT_X = -1  // sketch right = world −x on this floor
 const SLOT = { p1: fl(7, 7), p2: fl(7, 30), p3: fl(0, 30), slant: fl(3.5, 3.5), side: fl(7, 18.5), top: fl(3.5, 30) }
-// The notch's two edges up the front leg (fold y −33 z 38.1 → y −22.4 z 60.8), middles.
-const NOTCH_EDGES = [[50, -27.7, 49.4], [70, -27.7, 49.4]]
 
 // Draw half a shape, then Mirror it across its middle line (top first, then bottom).
 // Then DELETE the middle line (midPx long, middle at mid) — left in, it splits the
@@ -48,7 +45,7 @@ const mirrorSteps = (pick, top, bottom, what, mid, midPx) => [
   { sketch: true, say: 'Click MIRROR (Modify).', point: 'tool-mirror', done: s => s.tool === 'mirror' },
   { sketch: true, say: s => s.mirrorPicked >= pick.length ? 'Press ✓ Done selecting.'
       : `Click the ${what} lines one by one (not the middle line).`,
-    point: s => s.mirrorPicked >= pick.length ? { btn: 'Done selecting' } : 'model',
+    point: s => s.mirrorPicked >= pick.length ? { tbtn: 'Done selecting' } : 'model',
     click: s => pick[s.mirrorPicked] || null, done: s => s.mirrorReady },
   { sketch: true, say: s => !s.mirrorP1 ? 'Now the mirror line: click the TOP end of the middle line…' : '…then its BOTTOM end.',
     point: 'model', click: s => !s.mirrorP1 ? top : bottom, done: (s, s0) => outline(s) >= outline(s0) + pick.length },
@@ -110,12 +107,7 @@ export default {
     { say: 'Type 30 in DEPTH, then press ✓ Apply.', point: depthPoint(30), done: grew },
 
     // ── round the edges ──
-    { say: 'Round the notch so the cable slides in. Press F, then click FILLET.', point: 'ftool-fillet3d', done: s => s.tool === 'fillet3d' },
-    { say: s => s.filletPicked >= 2 ? (String(s.filletRadius).trim() !== '2' ? 'Type 2 in RADIUS.' : 'Press Enter.')
-        : 'Zoom in. Click the 2 edges that run up the stand from the notch — right on the edge (it lights orange), not the face.',
-      point: s => s.filletPicked < 2 ? 'model' : String(s.filletRadius).trim() !== '2' ? 'field' : 'commit',
-      click: s => NOTCH_EDGES[s.filletPicked] || null, done: grew },
-    { say: 'The stand hides some tray corners. Click its eye in the Feature tree (Extrude 2) to hide it for now.',
+    { say: 'Now round the tray corners. The stand hides some of them. Click its eye in the Feature tree (Extrude 2) to hide it for now.',
       point: 'eye-Extrude 2', done: (s, s0) => s.bodies < s0.bodies },
     { say: s => s.tool !== 'fillet3d' ? 'Click FILLET.'
         : s.filletPicked >= 8 ? (String(s.filletRadius).trim() !== '5' ? 'Type 5 in RADIUS.' : 'Press Enter.')

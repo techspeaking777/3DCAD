@@ -205,7 +205,8 @@ function lessonPlace(spec, rib, toolRib, box, viewport, below, atPlanes, atModel
     return p ? { x: p.x - 14.5 * PX, y: p.y + 34, pose: 'up' } : null   // underneath, arm up (never covering it)
   } else if (spec.tbtn || spec.btn) {
     const root = spec.tbtn ? toolRib?.el : rib?.el
-    el = [...(root?.querySelectorAll('button') || [])].find(b => b.textContent.trim() === (spec.tbtn || spec.btn))
+    // A leading ✓ on the button (✓ Done selecting) doesn't have to be in the lesson's text.
+    el = [...(root?.querySelectorAll('button') || [])].find(b => b.textContent.trim().replace(/^✓\s*/, '') === (spec.tbtn || spec.btn))
   }
   if (!el) return null
   let r = el.getBoundingClientRect()

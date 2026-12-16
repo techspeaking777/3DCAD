@@ -3757,6 +3757,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   // like a project but with no file handle or cloud id (the student saves it themselves).
   // Dev: the project's recipe as saved text (how the lesson starter files are made).
   if (import.meta.env.DEV) window.__projectText = () => serializeProject(features, solids, props.getSheetData?.())
+  // Dev: open a project from its text (tests reproduce a user's file).
+  if (import.meta.env.DEV) window.__openProjectText = text => { resetAllToolState(); return applyLoadedProject(parseProjectData(JSON.parse(text))) }
   async function loadLessonStarter(url) {
     if ((features.length || solids.length) && !window.confirm('Open our copy of the last part? Everything on screen is replaced — save first if you want to keep it.')) return
     try {

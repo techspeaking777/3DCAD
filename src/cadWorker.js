@@ -77,6 +77,11 @@ function fuseTolerantUntimed(a, b) {
     throw err
   }
 }
+function unifiedCopy(s) {
+  const oc = getOC()
+  const u = new oc.ShapeUpgrade_UnifySameDomain_2(s.wrapped, true, true, false)
+  try { u.Build(); return cast(u.Shape()) } finally { u.delete() }
+}
 function fuseOnce(a, b, fuzzy, simplify) {
   const [r, gc] = localGC()
   try {
@@ -2446,13 +2451,11 @@ self.onmessage = async function(e) {
       // solid's edges get walked one-by-one (DXF export, ortho drawings,
       // "include edge"). One more unify pass over the FINAL shape catches
       // what the per-step passes couldn't.
-      {
-        const oc = getOC()
-        const unifier = new oc.ShapeUpgrade_UnifySameDomain_2(shape.wrapped, true, true, false)
-        unifier.Build()
-        shape = cast(unifier.Shape())
-        unifier.delete()
-      }
+      // It can throw where the fuse's own simplify did (revolve cut on a loft):
+      // keep the untidied body then.
+      try {
+        shape = unifiedCopy(shape)
+      } catch { diag('join unify skipped') }
       // A join can come back as ONE solid that is still broken — a hole in its
       // skin (zz-tyre-grousers.trc: a tyre + a projected sweep + 9 Pattern
       // copies of it; a back face went missing). Each grouser joins the tyre
@@ -3279,6 +3282,21 @@ function buildExtrude(params) {
   return buildExtrudePlain(params)
 }
 
+// Bounds that hug the shape. replicad's boundingBox is OCC's quick box, which on a
+// loft's spline surface takes in the control points (tens of mm too big) — that made
+// every extrude up to a loft look like it ran straight past.
+function tightBounds(shape) {
+  const oc = getOC()
+  const box = new oc.Bnd_Box_1()
+  try {
+    oc.BRepBndLib.AddOptimal(shape.wrapped, box, false, false)
+    const lo = box.CornerMin(), hi = box.CornerMax()
+    const out = [[lo.X(), lo.Y(), lo.Z()], [hi.X(), hi.Y(), hi.Z()]]
+    lo.delete(); hi.delete()
+    return out
+  } finally { box.delete() }
+}
+
 function extrudeToBody(params) {
   const target = shapeStore.get(params.toBodyId)
   if (!target || target.isNull) throw new Error('the body it extrudes up to is not there any more')
@@ -3287,7 +3305,7 @@ function extrudeToBody(params) {
   const sign = params.direction === 'back' ? -1 : 1
   const along = p => ((p[0] - o.x) * z.x + (p[1] - o.y) * z.y + (p[2] - o.z) * z.z) * sign
   const corners = b => { const out = []; for (const x of [b[0][0], b[1][0]]) for (const y of [b[0][1], b[1][1]]) for (const w of [b[0][2], b[1][2]]) out.push([x, y, w]); return out }
-  const bb = target.boundingBox; const tb = bb.bounds; bb.delete?.()
+  const tb = tightBounds(target)
   const far = Math.max(...corners(tb).map(along))
   if (!(far > 0.05)) throw new Error('that body is on the other side of the sketch')
   const L = far + 2
@@ -3302,7 +3320,7 @@ function extrudeToBody(params) {
   const ex = new oc.TopExp_Explorer_2(cut.wrapped, oc.TopAbs_ShapeEnum.TopAbs_SOLID, oc.TopAbs_ShapeEnum.TopAbs_SHAPE)
   for (; ex.More(); ex.Next()) {
     const s = cast(ex.Current())
-    const b = s.boundingBox; const sb = b.bounds; b.delete?.()
+    const sb = tightBounds(s)
     const d = corners(sb).map(along)
     if (Math.min(...d) < 0.05) keep.push({ s, hi: Math.max(...d) })
   }

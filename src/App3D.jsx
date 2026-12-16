@@ -12571,6 +12571,8 @@ const App3D = forwardRef(function App3D(props, ref) {
             {unit('°')}
           </div>
         ) },
+        { label: '360°', enabled: true, active: st.depthTyped && parseFloat(st.depthInput) === 360, title: 'All the way round — a full solid.',
+          onClick: () => updateExtrudeState(() => ({ depthInput: '360', depthLocked: true, depthTyped: true })) },
         { divider: true },
         { label: 'One way', enabled: true, active: rev !== 'both', title: 'Spins one way from the sketch — the mouse picks which way.',
           onClick: () => updateExtrudeState(prev => ({ revolveReverse: prev.revolveReverse === 'both' ? false : prev.revolveReverse, directionLocked: false })) },

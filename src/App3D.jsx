@@ -16811,13 +16811,14 @@ const App3D = forwardRef(function App3D(props, ref) {
               },
             }}/>}
           {/* ViewCube — click a face to jump to that view. Hidden while
-              sketching, where the camera is locked to the sketch plane. */}
-          {!sketchMode && (
+              sketching (the camera is locked face-on to the sketch); the Pan /
+              Zoom buttons stay, Rotate doesn't. */}
+          {(
             <div style={{position:'absolute',top:'calc(var(--ribbon-h, 0px) + var(--tool-ribbon-h, 0px) + 8px)',right:8,zIndex:5,
               display:'flex',flexDirection:'column',alignItems:'center',gap:6}}>
-              <ViewCube getAxes={getViewCubeAxes}
+              {!sketchMode && <ViewCube getAxes={getViewCubeAxes}
                 onSnap={(dir,up,id)=>{ viewport3dRef.current?.snapToView(dir,up); setCubeView(v => ({ view: id, n: v.n + 1 })) }}
-                onHome={()=>{ viewport3dRef.current?.snapToIsometric(); setCubeView(v => ({ view: 'home', n: v.n + 1 })) }}/>
+                onHome={()=>{ viewport3dRef.current?.snapToIsometric(); setCubeView(v => ({ view: 'home', n: v.n + 1 })) }}/>}
               {/* Rotate / Pan / Zoom — click one, then left-drag in the view.
                   Click it again (or press Esc) to go back to normal tools. */}
               <div style={{display:'flex',gap:4}}>
@@ -16828,7 +16829,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                     icon:<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5" />},
                   {id:'zoom',title:'Zoom view — drag up/down (Esc to exit)',
                     icon:<><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5M8 10.5h5M10.5 8v5"/></>},
-                ].map(({id,title,icon})=>{
+                ].filter(b => !sketchMode || b.id !== 'rotate').map(({id,title,icon})=>{
                   const on = navMode===id
                   return (
                     <button key={id} title={title} onClick={()=>setNavMode(on ? null : id)}

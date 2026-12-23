@@ -70,7 +70,7 @@ const stepCut = (mm, first) => [
       : 'Click the CENTRE where the cut corners meet — wait for the snap dot. Type 60, Tab, 60. Put the mouse where Bolt points (the quarter you clicked), then press Enter.',
     point: first ? 'model' : pickedQuarter, click: [0, 0, 100], done: s => square(s, 120) },
   { sketch: true, say: 'Press ✓ Finish sketch. (The square can hang over the edge — only the pot gets cut.)', point: 'commit', done: s => s.extrudeStep === 3 },
-  { say: `Type ${mm} in DEPTH, then press ✓ Apply.`, point: depthPoint(mm), done: grew },
+  { say: `Type ${mm} in DEPTH, then press ✓ Apply — or click in the view.`, point: depthPoint(mm), done: grew },
 ]
 
 // One pocket: copy a quarter's top edges, offset 3 mm in, delete the outside.
@@ -92,8 +92,8 @@ const pocket = first => [
     point: toolOr('delete', 'model'), click: edgeArrow('delete', true), done: s => outline(s) > 0 && !copied(s) },
   { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
   { say: s => s.faceHeight
-      ? `That top is ${Math.round(s.faceHeight)} mm high. Type ${pocketDepth(s)} in DEPTH (leaves a 5 mm floor), then press ✓ Apply.`
-      : 'Type that top\'s height minus 5 in DEPTH (leaves a 5 mm floor), then press ✓ Apply.',
+      ? `That top is ${Math.round(s.faceHeight)} mm high. Type ${pocketDepth(s)} in DEPTH (leaves a 5 mm floor), then press ✓ Apply — or click in the view.`
+      : 'Type that top\'s height minus 5 in DEPTH (leaves a 5 mm floor), then press ✓ Apply — or click in the view.',
     point: depthPoint(pocketDepth), done: grew },
 ]
 
@@ -109,7 +109,7 @@ export default {
     { sketch: true, say: s => s.circleCentre ? 'Type 50, press Enter, then click on the circle to place it.' : 'Click the origin.',
       point: s => ({ at: s.circleCentre ? [50, 0] : [0, 0] }), done: s => !!circleR(s, 100) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 100 in DEPTH, then press ✓ Apply.', point: depthPoint(100), done: grew },
+    { say: 'Type 100 in DEPTH, then press ✓ Apply — or click in the view.', point: depthPoint(100), done: grew },
 
     // ── three steps down ──
     ...stepCut(20, true),

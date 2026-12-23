@@ -60,7 +60,7 @@ export default {
     { sketch: true, say: 'Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
     { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: { at: [-37.5, 0] }, done: s => !guideLine(s) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 3 in DEPTH, then press ✓ Apply.', point: depthPoint(3, false), done: grew },
+    { say: 'Type 3 in DEPTH, then press ✓ Apply — or click in the view.', point: depthPoint(3, false), done: grew },
 
     // ── the raised border ──
     { say: 'Now a raised border. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
@@ -73,7 +73,7 @@ export default {
     { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -10, 3],
       done: (s, s0) => outlineCount(s0) > 0 && outlineCount(s) >= 2 * outlineCount(s0) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(3, true), done: grew },
+    { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply — or click in the view.', point: depthPoint(3, true), done: grew },
 
     // ── your name ──
     { say: 'Last part — your name! Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
@@ -85,7 +85,7 @@ export default {
     { sketch: true, say: 'Click just right of the key ring hole, low down — that\'s where your name starts (its bottom-left).', point: 'model', click: [-30, -5, 3],
       done: s => real(s.splines).some(sp => sp.textId) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 2 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(2, true), done: grew },
+    { say: 'Type 2 in DEPTH, click Join to body, then press ✓ Apply — or click in the view.', point: depthPoint(2, true), done: grew },
 
     // ── one body for printing (skips itself when Join to body already did it) ──
     { say: 'Make it ONE piece for printing: click JOIN, then + JOIN.', done: s => s.bodies <= 1 || s.tool === 'join3d',

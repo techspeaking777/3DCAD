@@ -74,7 +74,7 @@ export default {
     { sketch: true, say: 'Click the TOP of the first line — half a V.', point: 'model', click: [60, -60, 10], done: s => s.closed && !s.drawing },
     ...mirrorSteps([[63.5, -60, 0], [63.5, -60, 5]], [60, -60, 10], [60, -60, 0], 'bottom and slanted', [60, -60, 5], 20),
     { sketch: true, say: 'A full V! Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 170 in DEPTH — right through the base. Press ✓ Apply.', point: depthPoint(170), done: grew },
+    { say: 'Type 170 in DEPTH — right through the base. Press ✓ Apply — or click in the view.', point: depthPoint(170), done: grew },
 
     // ── the cable slot down through the stand ──
     { say: 'Now a slot for the cable down through the stand. The lip hides the channel floor — click TOP on the view cube to look down on it.',
@@ -91,7 +91,7 @@ export default {
     { sketch: true, say: 'Click where you started (the middle of the bottom edge) — half a slot.', point: 'model', click: [60, -33, 38.1], done: s => s.closed && !s.drawing },
     ...mirrorSteps([SLOT.slant, SLOT.side, SLOT.top], SLOT.p3, [60, -33, 38.1], 'three outside', fl(0, 15), 60),
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 50 in DEPTH — through the stand AND the base, into the groove. Press ✓ Apply.', point: depthPoint(50), done: grew },
+    { say: 'Type 50 in DEPTH — through the stand AND the base, into the groove. Press ✓ Apply — or click in the view.', point: depthPoint(50), done: grew },
     { say: 'Click ⌂ on the view cube to go back to the normal view.', point: 'cube-home',
       done: (s, s0) => s.cubeView === 'home' && s.cubeClicks > s0.cubeClicks },
 
@@ -104,7 +104,7 @@ export default {
     { sketch: true, say: 'Click the MIDDLE of the lip\'s TOP edge (it snaps). Type 20, Tab, 30, press Enter.', point: 'model', click: [60, -51.4, 57.8],
       done: s => rect(s, 40, 60) },
     { sketch: true, say: 'Press ✓ Finish sketch. (It hangs over the edges — only the lip gets cut.)', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 30 in DEPTH, then press ✓ Apply.', point: depthPoint(30), done: grew },
+    { say: 'Type 30 in DEPTH, then press ✓ Apply — or click in the view.', point: depthPoint(30), done: grew },
 
     // ── round the edges ──
     { say: 'Now round the tray corners. The stand hides some of them. Click its eye in the Feature tree (Extrude 2) to hide it for now.',

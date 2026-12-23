@@ -45,7 +45,7 @@ export default {
     { sketch: true, say: 'Click the rectangle\'s right side. Type 10, press Enter, then click INSIDE the rectangle.', point: 'model', click: [-40, 0, 20],
       done: (s, s0) => outline(s) >= outline(s0) + 4 },
     { sketch: true, say: 'Press ✓ Finish sketch — the space between the two rectangles is the tray\'s wall.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 20 in DEPTH (it should rise UP). Click New body — we copy the tray next. Press ✓ Apply.',
+    { say: 'Type 20 in DEPTH (it should rise UP). Click New body — we copy the tray next. Press ✓ Apply — or click in the view.',
       point: depthPoint(20, true), done: (s, s0) => grew(s, s0) && s.bodies > s0.bodies },
 
     // ── the second tray: Copy + Snap Move ──

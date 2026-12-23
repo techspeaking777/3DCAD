@@ -43,7 +43,7 @@ export default {
     { sketch: true, say: 'Click CENTRE — a rectangle drawn out from its middle.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
     { sketch: true, say: 'Click the origin. Type 100, press Tab, type 50, press Enter.', point: { at: [0, 0] }, done: s => rect(s, 200, 100) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type -3 in DEPTH — the minus sends it DOWN, under the sketch (the box then shows 3). Press ✓ Apply.', point: depthPoint(-3, false), done: grew },
+    { say: 'Type -3 in DEPTH — the minus sends it DOWN, under the sketch (the box then shows 3). Press ✓ Apply — or click in the view.', point: depthPoint(-3, false), done: grew },
 
     // ── the rim round the tray ──
     { say: 'Now a rim round the edge. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
@@ -56,7 +56,7 @@ export default {
     { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -25, 0],
       done: (s, s0) => outlineCount(s0) > 0 && outlineCount(s) >= 2 * outlineCount(s0) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(3, true), done: grew },
+    { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply — or click in the view.', point: depthPoint(3, true), done: grew },
 
     // ── the post: 25 × 25, 60 tall, in the middle of the base ──
     { say: 'Now the post that holds the glasses. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
@@ -72,7 +72,7 @@ export default {
     { sketch: true, say: 'Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
     { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: 'model', click: [0, -15, 0], done: s => count(s, 56) === 0 },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 60 in DEPTH (it should rise UP), click Join to body, then press ✓ Apply.', point: depthPoint(60, true), done: grew },
+    { say: 'Type 60 in DEPTH (it should rise UP), click Join to body, then press ✓ Apply — or click in the view.', point: depthPoint(60, true), done: grew },
 
     // ── the slot the glasses arm sits in ──
     { say: 'Cut a slot in the top for the glasses arm. Click CUTOUT.', point: 'ftool-cutout', done: s => s.extrudeTool === 'cutout' },
@@ -84,7 +84,7 @@ export default {
     { sketch: true, say: 'Click the MIDDLE of the post\'s LEFT edge (it snaps there). Type 25, press Tab, type 5, press Enter, then click inside the post.', point: 'model', click: [-12.5, 5, 60],
       done: s => rect(s, 50, 10) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 10 in DEPTH, then press ✓ Apply.', point: depthPoint(10, false), done: grew },
+    { say: 'Type 10 in DEPTH, then press ✓ Apply — or click in the view.', point: depthPoint(10, false), done: grew },
 
     // ── the rounded rib on the front of the post ──
     { say: 'Now a rounded rib on the post. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
@@ -108,7 +108,7 @@ export default {
     { sketch: true, say: 'Now click the straight top line under the arc to cut that away too.', point: 'model', click: [3.5, -7.5, 43],
       done: s => { const a = arcR(s, 14); return !!a && !lines(s).some(l => near(len(l), 28) && near(l.y1, a.cy, 2) && near(l.y2, a.cy, 2)) } },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 10 in DEPTH, click Join to body, then press ✓ Apply.', point: depthPoint(10, true), done: grew },
+    { say: 'Type 10 in DEPTH, click Join to body, then press ✓ Apply — or click in the view.', point: depthPoint(10, true), done: grew },
 
     // ── one body, then soften the rib ──
     { say: 'Make it ONE piece: click JOIN, then + JOIN.', done: s => s.bodies <= 1 || s.tool === 'join3d',

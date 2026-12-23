@@ -26,8 +26,11 @@ const depthPoint = (mm, newBody) => s => String(s.depthInput).trim() !== String(
 
 // The stand's corners (world mm), from its back corner (100, 60, 20).
 const APEX = [100, 9.3, 128.8]
-const LEG_END = [100, -33, 38.1]
+const LEG_END = [100, -33, 38.1]   // foot of the front leg
 const LIP_END = [100, -51.1, 46.6]
+const LIP_TIP = [100, -46.9, 55.7]   // top of the lip's 10 mm end
+// Line steps: the arrow sits on the start spot until it's clicked, then moves to where the line ends.
+const startThenEnd = (start, end) => s => s.drawing ? end : start
 // One fillet: click both lines near the corner, type 3, Enter.
 const fillet = (say, a, b) => ({
   sketch: true, say, point: 'model',
@@ -47,7 +50,7 @@ export default {
     { sketch: true, say: 'Click CENTRE — a rectangle drawn out from its middle.', point: { tbtn: 'CENTRE' }, done: s => s.lineMode === 'rectc' },
     { sketch: true, say: 'Click the origin. Type 200, press Tab, type 120, press Enter.', point: { at: [0, 0] }, done: s => rect(s, 400, 240) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type 20 in DEPTH (it should rise UP), then press ✓ Apply.', point: depthPoint(20), done: grew },
+    { say: 'Type 20 in DEPTH (it should rise UP), then press ✓ Apply — or click in the view.', point: depthPoint(20), done: grew },
 
     // ── the stand, drawn on the right end of the base ──
     { say: 'Now the stand. Click EXTRUDE.', point: 'ftool-extrude', done: s => s.extrudeTool === 'extrude' },
@@ -58,13 +61,19 @@ export default {
       done: s => count(s, 240) >= 1 },
     { sketch: true, say: 'Click the LINE tool (2nd drawing tool — it may still say CTR RECT from the base).', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click LINE for plain lines.', point: { tbtn: 'LINE' }, done: s => s.lineMode === 'line' },
-    { sketch: true, say: 'The stand is tall: scroll to zoom OUT first. Then the back leg: click the top RIGHT corner, type 120, press Tab, type 115, press Enter, then click.', point: 'model', click: [100, 60, 20],
+    { sketch: true, say: s => s.drawing ? 'Type 120, press Tab, type 115, press Enter, then click where the arrow is.' : 'The stand is tall: scroll to zoom OUT first. Then the back leg: click the top RIGHT corner.',
+      point: 'model', click: startThenEnd([100, 60, 20], APEX),
       done: s => count(s, 240) >= 2 },
-    { sketch: true, say: 'The front leg, down from the top: type 100, Tab, 245, Enter, then click.', point: 'model', click: APEX,
+    { sketch: true, say: 'The front leg, down from the top: type 100, Tab, 245, Enter, then click where the arrow is.', point: 'model', click: LEG_END,
       done: s => count(s, 200) >= 1 },
-    { sketch: true, say: 'The lip the phone sits on: type 20, Tab, 155, Enter, then click.', point: 'model', click: LEG_END,
+    // The lip is square to the front leg, and its end square to the lip: P on the Drawing tool steps bar.
+    { sketch: true, say: 'The lip the phone sits on is square to the front leg. Click P (perpendicular).', point: { tbtn: 'P' },
+      done: s => s.perp || count(s, 40) >= 1 },
+    { sketch: true, say: 'Type 20, press Enter, then click where the arrow is.', point: 'model', click: LIP_END,
       done: s => count(s, 40) >= 1 },
-    { sketch: true, say: 'The lip\'s end: type 10, Tab, 65, Enter, then click. Then RIGHT-click to stop drawing.', point: 'model', click: LIP_END,
+    { sketch: true, say: 'The lip\'s end is square to the lip. Click P again.', point: { tbtn: 'P' },
+      done: s => s.perp || count(s, 20) >= 1 },
+    { sketch: true, say: 'Type 10, press Enter, then click where the arrow is. Then RIGHT-click to stop drawing.', point: 'model', click: LIP_TIP,
       done: s => count(s, 20) >= 1 && s.tool === 'line' && !s.drawing },
 
     // ── give it thickness ──
@@ -72,9 +81,11 @@ export default {
     { sketch: true, say: 'Click the back leg. Type 5, press Enter, then click INSIDE the stand (under the legs).', point: 'model', click: [100, 34.6, 74.4],
       done: (s, s0) => outline(s) >= outline(s0) + 4 },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
-    { sketch: true, say: 'Close the front end: click the LEFT end of the base\'s top edge, type 5, Tab, 90, Enter, then click. Right-click to stop.', point: 'model', click: [100, -60, 20],
+    { sketch: true, say: s => s.drawing ? 'Type 5, Tab, 90, Enter, then click where the arrow is. Right-click to stop.' : 'Close the front end: click the LEFT end of the base\'s top edge.',
+      point: 'model', click: startThenEnd([100, -60, 20], [100, -60, 25]),
       done: s => count(s, 10) >= 1 && !s.drawing },
-    { sketch: true, say: 'Close the lip: click the tip of the lip\'s end, type 5, Tab, 155, Enter, then click. Right-click to stop.', point: 'model', click: [100, -46.9, 55.7],
+    { sketch: true, say: s => s.drawing ? 'Type 5, Tab, 155, Enter, then click where the arrow is. Right-click to stop.' : 'Close the lip: click the tip of the lip\'s end.',
+      point: 'model', click: startThenEnd(LIP_TIP, [100, -51.4, 57.8]),
       done: s => count(s, 10) >= 2 && s.closed },
 
     // ── round the corners so it's strong ──
@@ -84,7 +95,7 @@ export default {
     fillet('The inside corner of the lip: click both lines. Type 3, press Enter.', [100, -52, 41.4], [100, -54, 52.3]),
     fillet('Last one — the inside corner at the foot of the back leg: click both lines. Type 3, press Enter.', [100, 35, 25], [100, 34.4, 63.2]),
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
-    { say: 'Type -80 in DEPTH — the minus sends the stand back over the base, not off the end (the box then shows 80). Keep New body on: the stand prints on its own. Press ✓ Apply.',
+    { say: 'Type -80 in DEPTH — the minus sends the stand back over the base, not off the end (the box then shows 80). Keep New body on: the stand prints on its own. Press ✓ Apply — or click in the view.',
       point: depthPoint(-80, true), done: (s, s0) => grew(s, s0) && s.bodies >= 2 },
     { say: 'Part 1 done! SAVE your file (File bar) — Part 2 adds the trays.', final: true },
   ],

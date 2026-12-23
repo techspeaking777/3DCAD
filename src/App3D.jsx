@@ -16760,7 +16760,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                 bodies: solids.filter(b => !b.hidden).length, joinPicked: joinSel.length,
                 filletPicked: fillet3dSel.length, filletRadius: fillet3dRadiusInput,
                 // Sketch Fillet's picked lines, and a line chain still being drawn.
-                filletPicked2d: filletSel.length, drawing: !!startPoint, circleCentre: !!circleCenter,
+                filletPicked2d: filletSel.length, drawing: !!startPoint, circleCentre: !!circleCenter, perp: pKeyDown,
                 // Move/Copy: a body picked, Move or Copy, Snap Move step (0 off, 1 from-point, 2 to-point).
                 movePicked: moveCopy3dSel != null, moveMode: moveCopy3dMode, snapStep: moveCopy3dSnapStep,
                 // Sketch Mirror: lines picked, Done selecting pressed, mirror line's first point clicked.

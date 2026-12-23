@@ -247,18 +247,29 @@ function nextEdgeSpot(a, vp, ls) {
 // Runs a lesson: the step moves on when its check passes. `info` = App3D's lesson snapshot.
 function useLesson(lesson, info) {
   const [idx, setIdx] = useState(0)
+  // Reached with Back / Skip while its check already passes: shown as done, waits for Next
+  // (else it would jump straight on again). Undoing the work makes it a live step again.
+  const [review, setReview] = useState(false)
   const s0 = useRef(null)
-  useEffect(() => { setIdx(0); s0.current = null }, [lesson])
+  useEffect(() => { setIdx(0); setReview(false); s0.current = null }, [lesson])
   useEffect(() => {
     if (!lesson || !info) return
     if (import.meta.env.DEV) window.__lessonS = info   // dev: inspect what the step checks read
     if (!s0.current) s0.current = info
     const step = lesson.steps[idx]
+    const ok = !!step?.done && step.done(info, s0.current)
+    if (review) { if (!ok) setReview(false); return }
     // An absolute index (not i => i + 1): a second render before this one lands must not skip a step.
-    if (step?.done && step.done(info, s0.current)) { s0.current = info; setIdx(Math.min(idx + 1, lesson.steps.length - 1)) }
-  }, [lesson, info, idx])
-  const go = d => { s0.current = info; setIdx(Math.max(0, Math.min(lesson.steps.length - 1, idx + d))) }
-  return { idx, step: lesson?.steps[idx] || null, back: () => go(-1), skip: () => go(1) }
+    if (ok) { s0.current = info; setIdx(Math.min(idx + 1, lesson.steps.length - 1)) }
+  }, [lesson, info, idx, review])
+  const go = d => {
+    const i = Math.max(0, Math.min(lesson.steps.length - 1, idx + d))
+    const st = lesson.steps[i]
+    s0.current = info
+    setReview(!!(info && st?.done && !st.final && st.done(info, info)))
+    setIdx(i)
+  }
+  return { idx, review, step: lesson?.steps[idx] || null, back: () => go(-1), skip: () => go(1) }
 }
 
 const CUT_CHEER = 'Clean cut!'
@@ -454,13 +465,16 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
     }}>
       {lesson && <div style={{ fontWeight: 'bold', color: '#c79100', fontSize: 10, marginBottom: 2 }}>
         {lesson.title.toUpperCase()} · STEP {L.idx + 1} OF {lesson.steps.length}</div>}
+      {lesson && L.review && !lost && <div style={{ fontWeight: 'bold', color: '#2e7d32' }}>✓ You've already done this step.</div>}
       {text}
       {lesson && <div style={{ display: 'flex', gap: 4, marginTop: 5 }}>
         {L.idx > 0 && navBtn('◀ Back', L.back, 'Go back a step')}
         {L.step?.starter && navBtn(L.step.starter.label, () => onLessonStarter?.(L.step.starter.url), 'Open our finished copy of the last part')}
         {L.step?.final ? navBtn('✓ Finish', () => onLessonEnd(true), 'End the lesson')
+          : L.review ? navBtn('Next ▶', L.skip, 'On to the next step')
           : navBtn('Skip ▶', L.skip, 'Skip this step (if you have already done it)')}
       </div>}
+      {lesson && <div style={{ color: '#8a8470', fontSize: 9.5, marginTop: 4 }}>Made a mistake? Ctrl+Z undoes it.</div>}
       {lessonMenu && <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
         {lessonMenu.lessons.map((l, i) => (
           <button key={l.id} onClick={() => lessonMenu.onPick(l)} title={`Start the ${l.title} lesson`}

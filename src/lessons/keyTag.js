@@ -20,6 +20,8 @@ const circleR = (s, rPx) => real(s.circles).find(c => near(c.r, rPx))
 const roundEnd = s => real(s.arcs).find(a => near(a.r, 20))
 const endNear = (l, p, t = 2) => Math.hypot(l.x1 - p.cx, l.y1 - p.cy) < t || Math.hypot(l.x2 - p.cx, l.y2 - p.cy) < t
 const guideLine = s => { const a = roundEnd(s); return a && lines(s).find(l => near(len(l), 10) && endNear(l, a)) }
+// Circle steps: the centre spot until it's clicked, then a spot on the circle's edge.
+const centreThenEdge = (centre, edge) => s => ({ at: s.circleCentre ? edge : centre })
 const grew = (s, s0) => s.features.length > s0.features.length
 const outlineCount = s => lines(s).length + real(s.arcs).length
 // Depth step: the box first, then (joining) Join to body, then ✓ Apply.
@@ -39,7 +41,8 @@ export default {
     { sketch: true, say: 'Click the origin (where the two axis lines cross). Type 70, press Tab, type 20, press Enter.', point: { at: [0, 0] },
       done: s => lines(s).filter(l => near(len(l), 140)).length >= 2 && lines(s).filter(l => near(len(l), 40)).length >= 2 },
     { sketch: true, say: 'Click the CIRCLE tool.', point: 'tool-circle', done: s => s.tool === 'circle' && s.circleMode === 'circle' },
-    { sketch: true, say: 'Click the MIDDLE of the left end (it snaps there). Type 10, press Enter, then click to place it.', point: { at: [-35, 0] }, done: s => !!circleR(s, 20) },
+    { sketch: true, say: s => s.circleCentre ? 'Type 10, press Enter, then click on the circle to place it.' : 'Click the MIDDLE of the left end (it snaps there).',
+      point: centreThenEdge([-35, 0], [-45, 0]), done: s => !!circleR(s, 20) },
     { sketch: true, say: 'Click TRIM.', point: 'tool-trim', done: s => s.tool === 'trim' },
     { sketch: true, say: 'Click the half of the circle INSIDE the rectangle to cut it away.', point: { at: [-25, 0] },
       done: s => !!roundEnd(s) && !circleR(s, 20) },
@@ -52,7 +55,8 @@ export default {
     { sketch: true, say: 'Click the centre of the round end (look for the + snap). Type 5, press Tab, type 180, press Enter, then click. This guide line finds the hole\'s spot.',
       point: { at: [-35, 0] }, done: s => !!guideLine(s) },
     { sketch: true, say: 'Click the CIRCLE tool.', point: 'tool-circle', done: s => s.tool === 'circle' },
-    { sketch: true, say: 'Click the far END of the guide line. Type 2, press Enter, then click — that\'s the key ring hole.', point: { at: [-40, 0] }, done: s => !!circleR(s, 4) },
+    { sketch: true, say: s => s.circleCentre ? 'Type 2, press Enter, then click — that\'s the key ring hole.' : 'Click the far END of the guide line.',
+      point: centreThenEdge([-40, 0], [-40, 2]), done: s => !!circleR(s, 4) },
     { sketch: true, say: 'Click DELETE.', point: 'tool-delete', done: s => s.tool === 'delete' },
     { sketch: true, say: 'Click the guide line to delete it — it has done its job.', point: { at: [-37.5, 0] }, done: s => !guideLine(s) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },

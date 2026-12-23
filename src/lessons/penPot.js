@@ -106,7 +106,8 @@ export default {
 
     // ── the pot: Ø100, 100 tall ──
     { sketch: true, say: 'Click the CIRCLE tool.', point: 'tool-circle', done: s => s.tool === 'circle' && s.circleMode === 'circle' },
-    { sketch: true, say: 'Click the origin. Type 50, press Enter, then click to place it.', point: { at: [0, 0] }, done: s => !!circleR(s, 100) },
+    { sketch: true, say: s => s.circleCentre ? 'Type 50, press Enter, then click on the circle to place it.' : 'Click the origin.',
+      point: s => ({ at: s.circleCentre ? [50, 0] : [0, 0] }), done: s => !!circleR(s, 100) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 100 in DEPTH, then press ✓ Apply.', point: depthPoint(100), done: grew },
 

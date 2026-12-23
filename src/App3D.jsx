@@ -2203,9 +2203,10 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (lesson) { setLesson(null); return }
     setLessonMenu(m => !m)
   }
-  function startLesson(l) {
+  function startLesson(l, at = 0) {
     setLessonMenu(false)
-    // A later part (Phone holder 2/3…) carries on from the work on screen.
+    // A later part (Phone holder Part 2…, `at` = its first step) carries on from the work on screen.
+    if (at > 0) { setLesson({ ...l, startAt: at }); return }
     if (l.continues || (features.length === 0 && solids.length === 0)) { setLesson(l); return }
     if (window.confirm(`Start the ${l.title} lesson in a new file? Everything on screen is cleared — save first if you want to keep it.`)) {
       try { sessionStorage.setItem('retrocad.lesson', l.id) } catch { /* private mode */ }

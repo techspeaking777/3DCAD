@@ -251,7 +251,7 @@ function useLesson(lesson, info) {
   // (else it would jump straight on again). Undoing the work makes it a live step again.
   const [review, setReview] = useState(false)
   const s0 = useRef(null)
-  useEffect(() => { setIdx(0); setReview(false); s0.current = null }, [lesson])
+  useEffect(() => { setIdx(lesson?.startAt || 0); setReview(false); s0.current = null }, [lesson])
   useEffect(() => {
     if (!lesson || !info) return
     if (import.meta.env.DEV) window.__lessonS = info   // dev: inspect what the step checks read
@@ -471,17 +471,23 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
         {L.idx > 0 && navBtn('◀ Back', L.back, 'Go back a step')}
         {L.step?.starter && navBtn(L.step.starter.label, () => onLessonStarter?.(L.step.starter.url), 'Open our finished copy of the last part')}
         {L.step?.final ? navBtn('✓ Finish', () => onLessonEnd(true), 'End the lesson')
-          : L.review ? navBtn('Next ▶', L.skip, 'On to the next step')
+          : L.review || L.step?.pause ? navBtn('Next ▶', L.skip, 'On to the next step')
           : navBtn('Skip ▶', L.skip, 'Skip this step (if you have already done it)')}
       </div>}
       {lesson && <div style={{ color: '#8a8470', fontSize: 9.5, marginTop: 4 }}>Made a mistake? Ctrl+Z undoes it.</div>}
       {lessonMenu && <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
         {lessonMenu.lessons.map((l, i) => (
-          <button key={l.id} onClick={() => lessonMenu.onPick(l)} title={`Start the ${l.title} lesson`}
-            style={{ pointerEvents: 'auto', textAlign: 'left', border: '1px solid #c7910088', background: '#fff3cf', color: '#141423',
-              borderRadius: 4, cursor: 'pointer', fontFamily: 'monospace', fontSize: 11.5, padding: '3px 8px' }}>
-            {i + 1}. {l.title}{lessonMenu.done.includes(l.id) ? '  ✓' : ''}
-          </button>
+          <div key={l.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
+            <button onClick={() => lessonMenu.onPick(l)} title={`Start the ${l.title} lesson`}
+              style={{ pointerEvents: 'auto', textAlign: 'left', border: '1px solid #c7910088', background: '#fff3cf', color: '#141423',
+                borderRadius: 4, cursor: 'pointer', fontFamily: 'monospace', fontSize: 11.5, padding: '3px 8px' }}>
+              {i + 1}. {l.title}{lessonMenu.done.includes(l.id) ? '  ✓' : ''}
+            </button>
+            {/* Later parts: carry on from the work on screen (or load our copy of the part before). */}
+            {l.parts?.length > 0 && <div style={{ display: 'flex', gap: 4, paddingLeft: 14, flexWrap: 'wrap' }}>
+              {l.parts.map(p => navBtn(p.label, () => lessonMenu.onPick(l, p.at), `Carry on the ${l.title} lesson from ${p.label}`))}
+            </div>}
+          </div>
         ))}
       </div>}
       {parked && <button title="Put the bubble back beside Bolt" onClick={() => park(null)}

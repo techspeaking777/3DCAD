@@ -240,6 +240,37 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   const viewTransformRef=useRef({x:0,y:0,scale:1})
   const isPanningRef=useRef(false)
   const lastPanPosRef=useRef({x:0,y:0})
+  // Pan / Zoom buttons (top right of the page): while one is on, a cover over
+  // the canvas takes the left-drag, so no drawing tool sees it. Esc or a second
+  // click turns it off.
+  const [navMode,setNavMode]=useState(null)
+  const navDragRef=useRef(null)
+  useEffect(()=>{
+    if (!navMode) return
+    const onKey=e=>{ if (e.key==='Escape') setNavMode(null) }
+    window.addEventListener('keydown',onKey)
+    return ()=>window.removeEventListener('keydown',onKey)
+  },[navMode])
+  function navPointerDown(e){
+    e.preventDefault(); e.currentTarget.setPointerCapture(e.pointerId)
+    const rect=canvasRef.current.getBoundingClientRect()
+    navDragRef.current={x:e.clientX,y:e.clientY,ax:e.clientX-rect.left,ay:e.clientY-rect.top}
+  }
+  function navPointerMove(e){
+    const d=navDragRef.current; if (!d) return
+    const {x:tx,y:ty,scale}=viewTransformRef.current
+    let vt
+    if (navMode==='pan') vt={x:tx+e.clientX-d.x,y:ty+e.clientY-d.y,scale}
+    else {
+      // drag up = zoom in, about the spot the drag started on
+      const newScale=Math.max(0.05,Math.min(200,scale*Math.pow(1.01,d.y-e.clientY)))
+      const wx=(d.ax-tx)/scale,wy=(d.ay-ty)/scale
+      vt={x:d.ax-wx*newScale,y:d.ay-wy*newScale,scale:newScale}
+    }
+    d.x=e.clientX; d.y=e.clientY
+    viewTransformRef.current=vt;zoomRef.scale=vt.scale;setViewTransform(vt)
+  }
+  function navPointerUp(){ navDragRef.current=null }
 
   useEffect(()=>{
     viewTransformRef.current=viewTransform
@@ -4584,6 +4615,33 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
           onClick={handleClick} onDoubleClick={handleDoubleClick} onContextMenu={handleContextMenu}
           onMouseMove={handleMouseMove} onMouseDown={handleMouseDown} onMouseUp={handleMouseUp}
         />
+          {navMode && (
+            <div onPointerDown={navPointerDown} onPointerMove={navPointerMove}
+              onPointerUp={navPointerUp} onPointerCancel={navPointerUp}
+              style={{position:'absolute',inset:0,zIndex:5,touchAction:'none',
+                cursor:navMode==='pan'?'grab':'ns-resize'}}/>
+          )}
+          <div style={{position:'absolute',top:'calc(var(--ribbon-h, 0px) + 8px)',right:8,zIndex:6,display:'flex',gap:4}}>
+            {[
+              {id:'pan',title:'Pan view — drag to move (Esc to exit)',
+                icon:<path d="M12 3v18M3 12h18M12 3l-2.5 2.5M12 3l2.5 2.5M12 21l-2.5-2.5M12 21l2.5-2.5M3 12l2.5-2.5M3 12l2.5 2.5M21 12l-2.5-2.5M21 12l-2.5 2.5" />},
+              {id:'zoom',title:'Zoom view — drag up/down (Esc to exit)',
+                icon:<><circle cx="10.5" cy="10.5" r="6"/><path d="M15 15l5.5 5.5M8 10.5h5M10.5 8v5"/></>},
+            ].map(({id,title,icon})=>{
+              const on = navMode===id
+              return (
+                <button key={id} title={title} onClick={()=>setNavMode(on ? null : id)}
+                  style={{width:30,height:30,padding:0,cursor:'pointer',borderRadius:5,
+                    background: on ? '#3ad6ff33' : '#0d0d1acc',
+                    border:`1px solid ${on ? '#3ad6ff' : '#3ad6ff66'}`,
+                    display:'flex',alignItems:'center',justifyContent:'center'}}>
+                  <svg width="20" height="20" viewBox="0 0 24 24" fill="none"
+                    stroke={on ? '#fff' : '#3ad6ff'} strokeWidth="1.8"
+                    strokeLinecap="round" strokeLinejoin="round">{icon}</svg>
+                </button>
+              )
+            })}
+          </div>
           </div>
         </div>
         <div style={{height:52,background:'#16162a',display:'flex',alignItems:'center',padding:'0 8px',gap:4,flexShrink:0,borderTop:'2px solid #2a2a4a'}}>

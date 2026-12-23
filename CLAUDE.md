@@ -134,5 +134,6 @@ Open the 3D tab with `?replay` (`ReplayPanel.jsx`): rebuilds .trc projects from 
 
 ## Drawing tab
 
+- **Pan / Zoom buttons** (top right, under the steps bar, `navMode`): while one is on, a cover div over the canvas takes the left-drag (no tool sees it); zoom drags about the drag's start spot; Esc or a second click turns it off.
 - Ortho views: worker `computeOrthoViews` (HLR, all bodies one run; hidden = dashed; centre lines from `roundAxes`) → `tidyView` → `layoutOnSheet` (`autoScale`). Styles: solid / `dashed` / `center` (canvas, PDF, DXF).
 - Dimensions (`dimMode` kinds: hv, aligned, circle, angle, chain, baseline, hole, note): **all drawing goes through `dimPrimitives(dim, dimStyle)`** (canvas, PDF, DXF share it); text = `pxToMm(len) / (dim.scale || 1)` so views read true size. `dimStyle {decimals, units, textMm}` is per sheet. Auto sizes need the `view` tag from `layoutViews`.

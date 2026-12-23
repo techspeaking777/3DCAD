@@ -31,6 +31,28 @@ function sampleSplineInline(pts, closed, n=16) {
   return result
 }
 
+// The sketch origin (sketch px) — its own snap ('origin' marker) and a source of
+// guide lines in applyTracking. null = none (a face sketch the origin's axis
+// misses). App3D sets it per sketch (setSnapOrigin); the Drawing tab keeps 0,0.
+let snapOrigin={x:0,y:0}
+export function setSnapOrigin(p){snapOrigin=p?{x:p.x,y:p.y}:null}
+export function getSnapOrigin(){return snapOrigin}
+
+// Even-odd test: is p inside the loops made of these lines / circles / arcs?
+// (Face sketches: only offer the origin when it lands on the face.)
+export function pointInLoops(p,segs=[],circles=[],arcs=[]) {
+  let inside=false
+  const edge=(x1,y1,x2,y2)=>{ if ((y1>p.y)!==(y2>p.y)&&p.x<x1+(p.y-y1)*(x2-x1)/(y2-y1)) inside=!inside }
+  segs.forEach(s=>edge(s.x1,s.y1,s.x2,s.y2))
+  circles.forEach(c=>{ if (Math.hypot(p.x-c.cx,p.y-c.cy)<c.r) inside=!inside })
+  arcs.forEach(a=>{
+    let sweep=a.endAngle-a.startAngle; if (sweep<=0) sweep+=Math.PI*2
+    const n=32; let px=a.cx+a.r*Math.cos(a.startAngle),py=a.cy+a.r*Math.sin(a.startAngle)
+    for (let i=1;i<=n;i++){ const t=a.startAngle+sweep*i/n,qx=a.cx+a.r*Math.cos(t),qy=a.cy+a.r*Math.sin(t); edge(px,py,qx,qy); px=qx; py=qy }
+  })
+  return inside
+}
+
 // getGeoSnap: accepts optional splines array.
 // Auto-upgrade: when cursor is within QD_UPGRADE_DIST of a quadrant point,
 // oncircle snap is replaced by quadrant snap automatically — no key needed.
@@ -176,6 +198,11 @@ export function getGeoSnap(pos,lines,circles,arcs,excludePt,allowTan=false,splin
     }
   })
 
+  // The origin wins over everything else close by (a line end sitting on it included).
+  if (snapOrigin&&!(excludePt&&Math.hypot(snapOrigin.x-excludePt.x,snapOrigin.y-excludePt.y)<excl)) {
+    if (Math.hypot(pos.x-snapOrigin.x,pos.y-snapOrigin.y)<sd) best={x:snapOrigin.x,y:snapOrigin.y,type:'origin'}
+  }
+
   return best
 }
 
@@ -234,7 +261,9 @@ export function applyTracking(raw,trackedPts) {
   const ad=trackingDist(ALIGN_SNAP_DIST,zoomRef.scale)
   let snappedX=raw.x,snappedY=raw.y
   const activeH=[],activeV=[]
-  for (const tp of trackedPts) {
+  // The origin always gives guide lines (level with it / straight above or below it).
+  const pts=snapOrigin&&!trackedPts.some(tp=>tp.x===snapOrigin.x&&tp.y===snapOrigin.y)?[...trackedPts,snapOrigin]:trackedPts
+  for (const tp of pts) {
     if (Math.abs(raw.y-tp.y)<ad){snappedY=tp.y;activeH.push(tp)}
     if (Math.abs(raw.x-tp.x)<ad){snappedX=tp.x;activeV.push(tp)}
   }

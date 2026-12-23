@@ -45,6 +45,13 @@ export function drawLineIndicator(ctx, x, y, type, viewScale=1) {
     ctx.fillStyle='#4CAF50'
     ctx.beginPath();ctx.arc(0,0,3,0,Math.PI*2);ctx.fill()
     ctx.font='10px sans-serif';ctx.fillText('PT',13,-5)
+  } else if (type==='origin'){
+    // The sketch origin — red target (ring, cross, dot) + ORIGIN label.
+    ctx.strokeStyle='#F44336';ctx.lineWidth=2
+    ctx.beginPath();ctx.arc(0,0,9,0,Math.PI*2);ctx.stroke()
+    ctx.beginPath();ctx.moveTo(-14,0);ctx.lineTo(14,0);ctx.moveTo(0,-14);ctx.lineTo(0,14);ctx.stroke()
+    ctx.fillStyle='#F44336';ctx.beginPath();ctx.arc(0,0,2.5,0,Math.PI*2);ctx.fill()
+    ctx.font='bold 10px sans-serif';ctx.fillText('ORIGIN',16,-6)
   } else if (type==='tan'){
     ctx.strokeStyle='#E91E63';ctx.lineWidth=2
     ctx.beginPath();ctx.arc(0,0,8,0,Math.PI*2);ctx.stroke()

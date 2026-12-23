@@ -5,7 +5,7 @@ import { planeColor, planeAxisLabels, sketchToWorld, worldToSketch } from './Ske
 import { FacePlane, fitCircleLeastSquares, fitArcToRun, distToLine } from './FacePlane.js'
 import { pxToMm, mmToPx, ALIGN_SNAP_DIST, ACQUIRE_DIST, SELECT_DIST, LINE_SNAP_DIST, SNAP_DIST, norm2pi, zoomRef, trackingDist } from './constants.js'
 import { angleOnArc, computeAllIntersections, circleCircleIntersect } from './geometry/intersections.js'
-import { getGeoSnap, getAllSnapPoints, checkAngle, checkAngleTight, getAngleSnap, applyTracking, computeLiveAngle, getTanPtsOnCircle, getExternalTangentPairs, nearestPt, nearestOnSegment } from './geometry/snap.js'
+import { getGeoSnap, getAllSnapPoints, checkAngle, checkAngleTight, getAngleSnap, applyTracking, computeLiveAngle, getTanPtsOnCircle, getExternalTangentPairs, nearestPt, nearestOnSegment, setSnapOrigin, pointInLoops } from './geometry/snap.js'
 import { computeTrimPreview, performTrim, computeDeletePreview, distToSeg } from './tools/trimDelete.js'
 import { nearestOffsetEntity, computeOffsetPreview, finalOffsetSpline, distToEntity, findOffsetChain, computeChainOffset, distToChain } from './tools/offsetMath.js'
 import { nearestMirrorEntity, buildMirror } from './tools/mirrorMath.js'
@@ -2327,6 +2327,16 @@ const App3D = forwardRef(function App3D(props, ref) {
   const [arcs,setArcs]=useState([])
   const faceRefArcs = (activePlane && typeof activePlane === 'object' && activePlane.refArcs) || []
   const snapArcs = faceRefArcs.length ? [...arcs, ...faceRefArcs] : arcs
+  // The origin snap + guide lines (geometry/snap.js): 0,0 on a sketch plane; on a face, where
+  // the world origin's axis meets the face (only if that spot is ON the face).
+  useEffect(() => {
+    const p = activePlane
+    if (!sketchMode || !p || typeof p !== 'object' || !p.worldToSketch) { setSnapOrigin({ x: 0, y: 0 }); return }
+    if (!p.threePlane) { setSnapOrigin(null); return }
+    const o = p.worldToSketch(p.threePlane.projectPoint(new THREE.Vector3(), new THREE.Vector3()))
+    const refs = (p.refSegments?.length || 0) + (p.refCircles?.length || 0) + (p.refArcs?.length || 0)
+    setSnapOrigin(!refs || pointInLoops(o, p.refSegments, p.refCircles, p.refArcs) ? o : null)
+  }, [sketchMode, activePlane])
   const [splines,setSplines]=useState([])
   const [dims,setDims]=useState([])  // dimension annotations
   // Driving dimensions (edit history Session 5, tools/sketchDims.js): the one

@@ -5518,6 +5518,25 @@ const App3D = forwardRef(function App3D(props, ref) {
       if (geo) drawLineIndicator(ctx,geo.x,geo.y,geo.type,sc)
     }
 
+    // ── Scale: the point that stays still snaps like a line end (marker + guide lines), with a ghost of the result ──
+    if (tool==='resize'&&resizeAccepted&&mousePos){
+      const geo=getGeoSnap(mousePos,snapLines,snapCircles,snapArcs,null,false,splines,intersectionPts)
+      const{snapped,tracks}=applyTracking(mousePos,trackedPts)
+      if (!geo&&tracks.length) drawTracks(ctx,tracks,trackedPts,sc)
+      const anchor=geo||snapped
+      if (geo) drawLineIndicator(ctx,geo.x,geo.y,geo.type,sc)
+      const s=parseFloat(resizeScaleInput)
+      if (s>0){
+        const g=buildScaled(resizeSel,lines,circles,arcs,splines,anchor.x,anchor.y,s)
+        ctx.save();ctx.strokeStyle='#E91E63';ctx.lineWidth=1.5/sc;ctx.setLineDash([6/sc,3/sc])
+        g.newLines.forEach(l=>{ctx.beginPath();ctx.moveTo(l.x1,l.y1);ctx.lineTo(l.x2,l.y2);ctx.stroke()})
+        g.newCircles.forEach(c=>{ctx.beginPath();ctx.arc(c.cx,c.cy,c.r,0,Math.PI*2);ctx.stroke()})
+        g.newArcs.forEach(a=>{ctx.beginPath();ctx.arc(a.cx,a.cy,a.r,a.startAngle,a.endAngle,false);ctx.stroke()})
+        g.newSplines.forEach(sp=>{if(sp.points.length<2)return;const s2=sp.polyline?sp.points:sampleSpline(sp.points,sp.closed,16);ctx.beginPath();ctx.moveTo(s2[0].x,s2[0].y);s2.slice(1).forEach(q=>ctx.lineTo(q.x,q.y));ctx.stroke()})
+        ctx.setLineDash([]);ctx.restore()
+      }
+    }
+
     // ── Move/Copy preview ──
     if (tool==='movecopy'&&moveCopyAccepted&&startPoint&&mousePos){
       const end=computeEnd(startPoint,mousePos,trackedPts)
@@ -15035,7 +15054,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       } else {
         const s=parseFloat(resizeScaleInput);if(!s||s<=0)return
         const geo=getGeoSnap(raw,snapLines,snapCircles,snapArcs,null,false,splines,intersectionPts)
-        const anchor=geo?{x:geo.x,y:geo.y}:raw
+        const anchor=geo?{x:geo.x,y:geo.y}:applyTracking(raw,trackedPtsRef.current).snapped   // same point the preview shows
         commit(snapshot())
         const scaled=buildScaled(resizeSel,lines,circles,arcs,splines,anchor.x,anchor.y,s)
         const pruned=removeSelected(resizeSel,lines,circles,arcs,splines)

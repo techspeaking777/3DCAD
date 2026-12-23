@@ -1746,7 +1746,9 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       const s=parseFloat(resizeScaleInput)
       if (s>0){
         const geo=getGeoSnap(mousePos,lines,circles,arcs,null,false,splines,intersectionPts)
-        const anchor=geo?{x:geo.x,y:geo.y}:mousePos
+        const{snapped,tracks}=applyTracking(mousePos,trackedPts)
+        if (!geo&&tracks.length) drawTracks(ctx,tracks,trackedPts,sc)
+        const anchor=geo?{x:geo.x,y:geo.y}:snapped
         const preview=buildScaled(resizeSel,lines,circles,arcs,splines,anchor.x,anchor.y,s)
         ctx.save();ctx.strokeStyle='#FF9800';ctx.lineWidth=1.5/sc;ctx.setLineDash([6/sc,3/sc])
         preview.newLines.forEach(l=>{if(l.style==='dashed')ctx.setLineDash([8/sc,4/sc]);ctx.beginPath();ctx.moveTo(l.x1,l.y1);ctx.lineTo(l.x2,l.y2);ctx.stroke();ctx.setLineDash([])})
@@ -2823,7 +2825,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       } else {
         const s=parseFloat(resizeScaleInput);if(!s||s<=0)return
         const geo=getGeoSnap(raw,lines,circles,arcs,null,false,splines,intersectionPts)
-        const anchor=geo?{x:geo.x,y:geo.y}:raw
+        const anchor=geo?{x:geo.x,y:geo.y}:applyTracking(raw,trackedPtsRef.current).snapped   // same point the preview shows
         commit(snapshot())
         const scaled=buildScaled(resizeSel,lines,circles,arcs,splines,anchor.x,anchor.y,s)
         const pruned=removeSelected(resizeSel,lines,circles,arcs,splines)

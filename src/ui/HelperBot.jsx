@@ -266,7 +266,8 @@ function useLesson(lesson, info) {
     const i = Math.max(0, Math.min(lesson.steps.length - 1, idx + d))
     const st = lesson.steps[i]
     s0.current = info
-    setReview(!!(info && st?.done && !st.final && st.done(info, info)))
+    // Only Back shows a done step as done; Next / Skip carry on past steps already done.
+    setReview(d < 0 && !!(info && st?.done && !st.final && st.done(info, info)))
     setIdx(i)
   }
   return { idx, review, step: lesson?.steps[idx] || null, back: () => go(-1), skip: () => go(1) }

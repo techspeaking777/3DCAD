@@ -7020,7 +7020,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   //   ALL selected edges rounded together in one operation (replicad's
   //   EdgeFinder.either() combinator — see cadWorker.js).
   // Scoped to one solid per selection session (see project_fillet3d_status.md) —
-  // fillet3dSel entries always share the same solidId in practice.
+  // fillet3dSel may hold edges of several bodies — Apply saves one fillet per body.
   const [fillet3dHover, setFillet3dHover] = useState(null)     // {solidId, edgeId, point} while hovering, unpicked
   const [fillet3dSel, setFillet3dSel] = useState([])           // [{solidId, edgeId, point}] accumulated picks
   // The radius popup shows the moment any edge is picked — no separate "lock edges" step.
@@ -11209,8 +11209,9 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
     if (!edges.length && hit) edges = [hit]
     if (!edges.length) { setCadError("That face has no edges that can be rounded."); setTimeout(() => setCadError(null), 4000); return true }
-    // One solid per session: ignore a pick on a different body than the first.
-    if (fillet3dSelRef.current.length && fillet3dSelRef.current[0].solidId !== solidId) return true
+    // Picks may span several bodies (Apply saves one fillet per body); only
+    // editing an existing fillet stays on its own body.
+    if (editingFeatureId && fillet3dSelRef.current.length && fillet3dSelRef.current[0].solidId !== solidId) return true
     toggleFilletEdges(edges)
     return true
   }
@@ -11349,19 +11350,47 @@ const App3D = forwardRef(function App3D(props, ref) {
     setShell3dHandlePos(screenPt ? { x: screenPt.x+20, y: screenPt.y-20 } : { x: window.innerWidth/2, y: window.innerHeight/2 })
   }
 
+  // Apply: one fillet feature per body the picks are on (each body is its own
+  // recipe step, so old files and edits work exactly as a one-body fillet).
+  // Bodies run one after another; red leftovers / notes from all of them are
+  // gathered into one selection + one note.
   async function commitFillet3D() {
     if (fillet3dSel.length === 0) return
-    const solidId = fillet3dSel[0].solidId   // one solid per session — see plan
-    const points = fillet3dSel.map(e => e.point)
-    const edgeIds = fillet3dSel.map(e => e.edgeId)
     const radius = parseFloat(fillet3dRadiusInput) || 1
-    const targetSolid = solids.find(s => s.id === solidId)
-    if (!targetSolid) { resetFillet3D(); return }
     const editingId = editingFeatureId
     const mode = fillet3dMode   // captured before resetFillet3D — see its own comment on why mode isn't reset there
-    const pickedSel = fillet3dSel, pickedPos = fillet3dHandlePos
+    const pickedPos = fillet3dHandlePos
+    const bySolid = new Map()
+    for (const e of fillet3dSel) {
+      if (!bySolid.has(e.solidId)) bySolid.set(e.solidId, [])
+      bySolid.get(e.solidId).push(e)
+    }
     feat3d.commit(features)
     resetFillet3D()
+    const leftSel = [], notes = []
+    let lastMax = 0
+    for (const [solidId, sel] of bySolid) {
+      const r = await filletOneBody(solidId, sel, radius, mode, editingId)
+      if (!r) continue
+      leftSel.push(...r.sel); if (r.note) notes.push(r.note); if (r.max > 0) lastMax = lastMax ? Math.min(lastMax, r.max) : r.max
+    }
+    if (leftSel.length) {
+      setFillet3dSel(leftSel)
+      setFillet3dHandlePos(pickedPos)
+      if (lastMax > 0) setFillet3dRadiusInput(String(lastMax))
+      setFillet3dNote(notes.join(' '))
+    }
+  }
+
+  // One body's part of an Apply. Returns null when done, or
+  // {sel, note, max} = edges to hand back (red / re-picked), what to say, and
+  // the largest size that fits them.
+  async function filletOneBody(solidId, pickedSel, radius, mode, editingId) {
+    const points = pickedSel.map(e => e.point)
+    const edgeIds = pickedSel.map(e => e.edgeId)
+    // Each body is looked up once per Apply, so the render's `solids` is current for it.
+    const targetSolid = solids.find(s => s.id === solidId)
+    if (!targetSolid) return null
     // A fillet that's finding which edges round can take several seconds —
     // say so, but only if it's actually slow.
     const workingTimer = setTimeout(() => setFilletWorking(true), 1500)
@@ -11410,16 +11439,12 @@ const App3D = forwardRef(function App3D(props, ref) {
             max = (await cadEngine.filletMaxRadius({ solidId, edgePoints: part.failed.map(f => f.point), radius, operation: mode })).filletMax
           } catch (_) { /* note below without a size */ }
         }
-        setFillet3dSel(part.failed.map(f => ({ solidId, edgeId: f.edgeId, point: f.point, failed: true })))
-        setFillet3dHandlePos(pickedPos)
+        const sel = part.failed.map(f => ({ solidId, edgeId: f.edgeId, point: f.point, failed: true }))
         const them = n === 1 ? 'The red edge' : `The ${n} red edges`
-        if (max > 0) {
-          setFillet3dRadiusInput(String(max))
-          setFillet3dNote(`Rounded ${rounded} of ${total} edges. ${them} won't take ${radius} mm — the largest that fits is ${max} mm. Press Enter to use it, or Esc to stop.`)
-        } else {
-          setFillet3dNote(`Rounded ${rounded} of ${total} edges. ${them} won't take this ${word} at any size — usually a slight corner in the shape where they meet. Press Esc to finish.`)
-        }
+        if (max > 0) return { sel, max, note: `Rounded ${rounded} of ${total} edges. ${them} won't take ${radius} mm — the largest that fits is ${max} mm. Press Enter to use it, or Esc to stop.` }
+        return { sel, max: 0, note: `Rounded ${rounded} of ${total} edges. ${them} won't take this ${word} at any size — usually a slight corner in the shape where they meet. Press Esc to finish.` }
       }
+      return null
     } catch (err) {
       clearTimeout(workingTimer); setFilletWorking(false)
       const opLabel = mode === 'chamfer' ? 'Chamfer' : 'Fillet'
@@ -11428,21 +11453,15 @@ const App3D = forwardRef(function App3D(props, ref) {
       if (editingId) {
         setCadError(`${opLabel} failed: ${err.message || String(err)} — try a smaller ${word} or different edges.`)
         setTimeout(() => setCadError(null), 6000)
-        return
+        return null
       }
       // Put the picks back and say what WOULD fit, so Enter can just accept it.
       let max = 0
       try {
         max = (await cadEngine.filletMaxRadius({ solidId, edgePoints: points, radius, operation: mode, base: buildBaseWorkerParams(targetSolid) })).filletMax
       } catch (_) { /* fall through to the generic note */ }
-      setFillet3dSel(pickedSel)
-      setFillet3dHandlePos(pickedPos)
-      if (max > 0) {
-        setFillet3dRadiusInput(String(max))
-        setFillet3dNote(`${radius} mm is too big for ${pickedSel.length === 1 ? 'that edge' : 'those edges'}. The largest that fits is ${max} mm — press Enter to use it.`)
-      } else {
-        setFillet3dNote(`That ${word} won't fit on ${pickedSel.length === 1 ? 'that edge' : 'those edges'} at any size. Try different edges.`)
-      }
+      if (max > 0) return { sel: pickedSel, max, note: `${radius} mm is too big for ${pickedSel.length === 1 ? 'that edge' : 'those edges'}. The largest that fits is ${max} mm — press Enter to use it.` }
+      return { sel: pickedSel, max: 0, note: `That ${word} won't fit on ${pickedSel.length === 1 ? 'that edge' : 'those edges'} at any size. Try different edges.` }
     }
   }
 

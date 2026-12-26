@@ -454,13 +454,23 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   else if (!rib && featureCount === 0 && !lesson && !lessonMenu) text = "Hi, I'm Bolt! Click EXTRUDE on the left to start."
   const color = lesson ? '#FFC107' : rib?.color || '#FFC107'
 
-  // The bubble can be dragged out of the way; the next step brings it back beside Bolt (↩ does it now).
+  // The bubble can be dragged out of the way by its ⠿ grip; it stays there until ↩ brings it back beside Bolt.
   const [parked, setParked] = useState(null)
-  const stepKey = lesson ? `${lesson.id}:${L.idx}` : `${rib?.op}|${rib?.step}`
-  useEffect(() => { setParked(null) }, [stepKey])
   const park = setParked
+  // Clicks go through the bubble's text to the model; with the mouse over it, it fades so you can see underneath.
+  const [overBubble, setOverBubble] = useState(false)
+  useEffect(() => {
+    const onMove = ev => {
+      const r = bubbleRef.current?.getBoundingClientRect()
+      const over = !!r && ev.clientX >= r.left && ev.clientX <= r.right && ev.clientY >= r.top && ev.clientY <= r.bottom
+        && !ev.target?.closest?.('[data-bolt-live]')
+      setOverBubble(o => o === over ? o : over)
+    }
+    window.addEventListener('pointermove', onMove)
+    return () => window.removeEventListener('pointermove', onMove)
+  }, [])
   const startDrag = e => {
-    if (e.button !== 0 || e.target.closest('button')) return
+    if (e.button !== 0) return
     const wrap = wrapRef.current?.getBoundingClientRect(), r = bubbleRef.current?.getBoundingClientRect()
     if (!wrap || !r) return
     e.preventDefault()
@@ -481,25 +491,30 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   const wrapBox = wrapRef.current?.getBoundingClientRect()
   let parkTop = 0
   if (parked && wrapBox) wrapRef.current.parentElement?.querySelectorAll('[data-step-ribbon]').forEach(b => { parkTop = Math.max(parkTop, b.getBoundingClientRect().bottom - wrapBox.top + 4) })
+  const bubW = bubbleRef.current?.offsetWidth || 240, bubH = bubbleRef.current?.offsetHeight || 60
   const parkedAt = parked && wrapBox ? {
-    x: Math.max(0, Math.min(wrapBox.width - 120, parked.x)),
-    y: Math.max(parkTop, Math.min(wrapBox.height - 50, parked.y)),
+    x: Math.max(0, Math.min(wrapBox.width - bubW, parked.x)),
+    y: Math.max(parkTop, Math.min(wrapBox.height - bubH, parked.y)),
   } : null
   const navBtn = (label, onClick, title) => (
-    <button key={label} title={title} onClick={onClick}
+    <button key={label} title={title} onClick={onClick} data-bolt-live=""
       style={{ pointerEvents: 'auto', border: '1px solid #c7910088', background: '#fff3cf', color: '#141423', borderRadius: 4,
         cursor: 'pointer', fontFamily: 'monospace', fontSize: 10.5, padding: '1px 6px' }}>{label}</button>
   )
 
   const bubble = pos => (
-    <div ref={bubbleRef} onPointerDown={startDrag} title="Drag me anywhere" style={{
-      pointerEvents: 'auto', cursor: 'grab', userSelect: 'none',
+    <div ref={bubbleRef} style={{
+      pointerEvents: 'none', userSelect: 'none', opacity: overBubble ? 0.25 : 1, transition: 'opacity 0.15s',
       position: 'absolute', width: 'max-content', maxWidth: 230,
       ...pos,
       background: '#fffdf4', color: '#141423', border: `2px solid ${color}`, borderRadius: 6,
-      padding: parked ? '6px 38px 6px 9px' : '6px 22px 6px 9px', fontFamily: 'monospace', fontSize: 11.5, lineHeight: 1.4,
+      padding: parked ? '6px 38px 6px 22px' : '6px 22px 6px 22px', fontFamily: 'monospace', fontSize: 11.5, lineHeight: 1.4,
       boxShadow: '0 3px 10px rgba(0,0,0,0.35)',
     }}>
+      <div data-bolt-live="" onPointerDown={startDrag} title="Drag to move me out of the way"
+        style={{ position: 'absolute', left: 2, top: 2, bottom: 2, width: 15, pointerEvents: 'auto', cursor: 'grab',
+          display: 'flex', alignItems: 'flex-start', justifyContent: 'center', color: '#a89a70', fontSize: 13, lineHeight: 1.1,
+          borderRight: '1px dotted #d8cfae' }}>⠿</div>
       {lesson && <div style={{ fontWeight: 'bold', color: '#c79100', fontSize: 10, marginBottom: 2 }}>
         {lesson.title.toUpperCase()} · STEP {L.idx + 1} OF {lesson.steps.length}</div>}
       {lesson && L.review && !lost && <div style={{ fontWeight: 'bold', color: '#2e7d32' }}>✓ You've already done this step.</div>}
@@ -515,7 +530,7 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
       {lessonMenu && <div style={{ display: 'flex', flexDirection: 'column', gap: 4, marginTop: 6 }}>
         {lessonMenu.lessons.map((l, i) => (
           <div key={l.id} style={{ display: 'flex', flexDirection: 'column', gap: 3 }}>
-            <button onClick={() => lessonMenu.onPick(l)} title={`Start the ${l.title} lesson`}
+            <button data-bolt-live="" onClick={() => lessonMenu.onPick(l)} title={`Start the ${l.title} lesson`}
               style={{ pointerEvents: 'auto', textAlign: 'left', border: '1px solid #c7910088', background: '#fff3cf', color: '#141423',
                 borderRadius: 4, cursor: 'pointer', fontFamily: 'monospace', fontSize: 11.5, padding: '3px 8px' }}>
               {i + 1}. {l.title}{lessonMenu.done.includes(l.id) ? '  ✓' : ''}
@@ -527,10 +542,10 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
           </div>
         ))}
       </div>}
-      {parked && <button title="Put the bubble back beside Bolt" onClick={() => park(null)}
+      {parked && <button data-bolt-live="" title="Put the bubble back beside Bolt" onClick={() => park(null)}
         style={{ position: 'absolute', top: 2, right: 18, pointerEvents: 'auto', border: 'none', background: 'none',
           cursor: 'pointer', color: '#8a8aa0', fontSize: 12, lineHeight: 1, padding: 2 }}>↩</button>}
-      <button title={lesson ? 'Quit the lesson' : lessonMenu ? 'Close the lesson list' : 'Hide Bolt (turn him back on with HELPER)'}
+      <button data-bolt-live="" title={lesson ? 'Quit the lesson' : lessonMenu ? 'Close the lesson list' : 'Hide Bolt (turn him back on with HELPER)'}
         onClick={lesson ? () => onLessonEnd(false) : lessonMenu ? lessonMenu.onClose : onClose}
         style={{ position: 'absolute', top: 2, right: 3, pointerEvents: 'auto', border: 'none', background: 'none',
           cursor: 'pointer', color: '#8a8aa0', fontSize: 12, lineHeight: 1, padding: 2 }}>✕</button>

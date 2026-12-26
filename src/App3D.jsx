@@ -35,7 +35,7 @@ import { featureNeeds, isBodyOwner, baseFeatureOf } from './tools/featureDeps.js
 import { replicadMeshToThree } from './cadMesh.js'
 import { smoothMeshAsync } from './tools/smoothClient.js'
 import { traceContours, loadImageToCanvas, contoursToLines } from './tools/traceImage.js'
-import { PRESET_FONTS, loadFontFromUrl, loadFontFromFile, textToSplines } from './tools/textGlyphs.js'
+import { PRESET_FONTS, loadFontFromUrl, loadFontFromFile, textToSplines, textOverlapsText, TEXT_ON_TEXT_MSG } from './tools/textGlyphs.js'
 import { springFrame, springDims, springProfileTouchesAxis } from './tools/springMath.js'
 import { usePatternOptions } from './tools/PatternPanel.jsx'
 import ViewCube from './tools/ViewCube.jsx'
@@ -557,6 +557,7 @@ function buildCutWorkerParamsBase(cutFeat) {
     planeId: cutFeat.planeId,
     direction: cutFeat.cutDirection ?? 'both',
     circle: cutFeat.profilePts.circleMeta || null,
+    ...(cutFeat.exactBack ? { exactBack: true } : {}),   // no 1 mm extra behind the sketch plane (see worker buildCutShape)
     ...facePlaneParams(cutFeat.facePlane),
   }
 }
@@ -2167,6 +2168,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
   }, [features])
   const [activeSketchId,setActiveSketchId]=useState(null)  // which sketch is being edited
+  const projectGenRef=useRef(0)   // bumped on every open — slow results from before it are dropped
   const featureCountRef=useRef({sketch:0,extrude:0,cutout:0,fillet:0,chamfer:0,mirror:0,join:0,subtract:0,loft:0,sweep:0,spring:0,shell:0,soften:0,smooth:0})       // for auto-naming
 
   const viewport3dRef=useRef(null)
@@ -3362,7 +3364,7 @@ const App3D = forwardRef(function App3D(props, ref) {
         ],
         hint: circleTanA && circleTanB ? 'Move to size it (or type a radius), then click to place it.'
           : circleTanA ? 'Click a different circle’s edge.'
-          : circleCenter ? 'Click to set the size — or type a radius and press Enter.'
+          : circleCenter ? 'Click to set the size — or type a radius, press Enter, then click.'
           : tKeyDown ? 'Click a circle’s edge (then a second one) for a circle touching both.'
           : 'Click the centre of the circle.',
         onStepBack: id => { if (id === 1) resetDrawState() },
@@ -3691,6 +3693,8 @@ const App3D = forwardRef(function App3D(props, ref) {
       used += hit.data.length
       out.push(hit)
     }
+    // The broken steps go with the cache: a snapshot open replays nothing, so it couldn't find them itself.
+    out.broken = [...brokenRef.current].map(([id, reason]) => ({ id, reason }))
     return out
   }
   // Cloud saves go through the website's request-size limit: keep the snapshots well under it.
@@ -3804,6 +3808,25 @@ const App3D = forwardRef(function App3D(props, ref) {
   if (import.meta.env.DEV) window.__projectText = () => serializeProject(features, solids, props.getSheetData?.())
   // Dev: open a project from its text (tests reproduce a user's file).
   if (import.meta.env.DEV) window.__openProjectText = text => { resetAllToolState(); return applyLoadedProject(parseProjectData(JSON.parse(text))) }
+  // Dev round-trip test: the project as a real Save writes it (snapshots included), the replay
+  // harness, and every body's measurements (volume, faces, edges, validity) for comparing.
+  if (import.meta.env.DEV) {
+    window.__saveText = async () => serializeProject(features, solids, props.getSheetData?.(), await collectShapeSnapshots())
+    window.__replay = replayForTest
+    window.__sketchNow = () => ({ lines: linesRef.current, circles: circlesRef.current, arcs: arcsRef.current, tool, activePlane: activePlane?.id || activePlane?.constructor?.name })
+    window.__bodyStats = async () => {
+      const ids = solids.map(s => s.id)
+      const health = ids.length ? (await cadEngine.shapeHealth({ solidIds: ids })).health : []
+      const byId = new Map(health.map(h => [h.solidId, h]))
+      return { features: features.length, broken: [...brokenRef.current.keys()].length,
+        bodies: solids.map(s => { const h = byId.get(s.id); const n = features.find(f => f.solidId === s.id && !f.joinedInto && f.type !== 'sketch')?.name
+          const bb = s.group ? new THREE.Box3().setFromObject(s.group) : null
+          let tris = 0
+          s.group?.traverse(m => { if (m.isMesh && m.geometry) tris += (m.geometry.index ? m.geometry.index.count : m.geometry.attributes.position.count) / 3 })
+          return { id: s.id, name: n, hidden: !!s.hidden, volume: h?.volume, faces: h?.faces, edges: h?.edges, solids: h?.solids, valid: h?.valid,
+            tris, box: bb && !bb.isEmpty() ? [...bb.min.toArray(), ...bb.max.toArray()].map(v => Math.round(v * 10) / 10) : null } }) }
+    }
+  }
   async function loadLessonStarter(url) {
     if ((features.length || solids.length) && !window.confirm('Open our copy of the last part? Everything on screen is replaced — save first if you want to keep it.')) return
     try {
@@ -3824,7 +3847,9 @@ const App3D = forwardRef(function App3D(props, ref) {
     const KEYS = { 'Sketch':'sketch', 'Extrude':'extrude', 'Revolve':'revolve', 'Revolve Cut':'revolvecut', 'Loft Cut':'loftcut',
       'Cutout':'cutout', 'Fillet':'fillet', 'Soften':'soften', 'Smooth':'smooth', 'Chamfer':'chamfer', 'Shell':'shell',
       'Mirror':'mirror', 'Join':'join', 'Subtract':'subtract', 'Loft':'loft', 'Sweep':'sweep', 'Spring':'spring' }
+    // From this file alone — the file it replaces must not carry its numbers over.
     const c = featureCountRef.current
+    for (const k of Object.keys(c)) c[k] = 0
     for (const f of list || []) {
       const m = /^(.+?) (\d+)$/.exec(f?.name || '')
       const key = m && KEYS[m[1]]
@@ -3832,15 +3857,18 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
   }
 
-  async function applyLoadedProject({ features: newFeatures, sheet, snapshots }) {
+  async function applyLoadedProject({ features: newFeatures, sheet, snapshots, snapshotBroken }) {
+    const gen = ++projectGenRef.current
     seedFeatureCounts(newFeatures)
     setFeatures(newFeatures)
     props.onSheetLoaded?.(sheet)
     try {
-      const newSolids = await rebuildProjectFromFeatures(newFeatures, snapshots)
+      const newSolids = await rebuildProjectFromFeatures(newFeatures, snapshots, null, snapshotBroken)
+      if (gen !== projectGenRef.current) return   // another project was opened meanwhile
       setSolids(newSolids)
       setLoadError(null)
     } catch (err) {
+      if (gen !== projectGenRef.current) return
       setCadError('Project loaded but rebuild failed: ' + err.message)
       setTimeout(() => setCadError(null), 8000)
     }
@@ -5074,6 +5102,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   // We obtain a pre-transformed context from viewport3dRef.getOverlayCtx()
   // which matches the old viewTransform coordinate system exactly.
   // viewTransform changes on every camera move, so the overlay redraws each time.
+  // canvasSize is a dependency: a view resize resets the overlay canvas (its width
+  // prop), which wipes it — e.g. the sweep's green dot was blank until a zoom.
   useEffect(()=>{
     if (!viewport3dRef.current) return
     viewport3dRef.current.clearOverlay()
@@ -6103,7 +6133,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       if (segs) for (const s of segs) drawPreviewLine(ctx,s.x1,s.y1,s.x2,s.y2,includeEdgeConstruction?'#90A4AE':'#FFEB3B',1,sc)
     }
 
-  },[lines,circles,arcs,splines,sketchCrossPt,sketchOpenPts,loftTipPt,textWords,textSizeMm,textAngleDeg,textFont,traceImg,traceOutlines,traceWidthMm,cornerHover,selection,selectHover,selectLiveGeom,splineNodeSel,splineNodeHover,selectDimField,selectDimPending,selectDimAnchor,splinePoints,splineClosed,startPoint,circleCenter,circleTanA,circleTanB,mousePos,dimInput,dimLocked,angleInput,angleLocked,focusField,trackedPts,tool,trimPreview,deletePreview,extendPreview,offsetEntity,offsetPreview,offsetDistInput,offsetHover,mirrorSel,mirrorAccepted,mirrorPreview,mirrorP1,mirrorHover,centerSel,centerHover,moveCopySel,moveCopyAccepted,moveCopyMode,moveCopyCountInput,moveCopyHover,rotateCopySel,rotateCopyAccepted,rotateCopyMode,rotateCopyCountInput,rotateCopyHover,rotateCopyPreview,resizeSel,resizeAccepted,resizeScaleInput,resizeHover,filletSel,filletAccepted,filletRadiusInput,filletHover,filletPreview,fMode,dragSelectRect,viewTransform,tKeyDown,pKeyDown,perpSourceLineIdx,intersectionPts,joinHover,joinFirstPt,dims,viewDims,dimEdit,dimToolStep,dimToolPts,dimToolPreview,selectDimInput,activePlane,sketchMode,extrudeTool,cachedProfiles,extrudeState,gridVisible,gridSizeMm,includeEdgeHover,includeEdgeConstruction,lineMode,circleMode,shapePts,rectW,rectH,arcR])
+  },[lines,circles,arcs,splines,sketchCrossPt,sketchOpenPts,loftTipPt,textWords,textSizeMm,textAngleDeg,textFont,traceImg,traceOutlines,traceWidthMm,cornerHover,selection,selectHover,selectLiveGeom,splineNodeSel,splineNodeHover,selectDimField,selectDimPending,selectDimAnchor,splinePoints,splineClosed,startPoint,circleCenter,circleTanA,circleTanB,mousePos,dimInput,dimLocked,angleInput,angleLocked,focusField,trackedPts,tool,trimPreview,deletePreview,extendPreview,offsetEntity,offsetPreview,offsetDistInput,offsetHover,mirrorSel,mirrorAccepted,mirrorPreview,mirrorP1,mirrorHover,centerSel,centerHover,moveCopySel,moveCopyAccepted,moveCopyMode,moveCopyCountInput,moveCopyHover,rotateCopySel,rotateCopyAccepted,rotateCopyMode,rotateCopyCountInput,rotateCopyHover,rotateCopyPreview,resizeSel,resizeAccepted,resizeScaleInput,resizeHover,filletSel,filletAccepted,filletRadiusInput,filletHover,filletPreview,fMode,dragSelectRect,viewTransform,tKeyDown,pKeyDown,perpSourceLineIdx,intersectionPts,joinHover,joinFirstPt,dims,viewDims,dimEdit,dimToolStep,dimToolPts,dimToolPreview,selectDimInput,activePlane,sketchMode,extrudeTool,cachedProfiles,extrudeState,gridVisible,gridSizeMm,includeEdgeHover,includeEdgeConstruction,lineMode,circleMode,shapePts,rectW,rectH,arcR,canvasSize])
 
 
   // ── Phase 2 Step 3: plane tagging ────────────────────────────────────────
@@ -8010,6 +8040,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       setFeatures(prev => [...prev, { id, type: 'smooth', name, solidId, radius, keepFlat, color: targetSolid.color }])
     }
     smoothNoticeRef.current = id
+    smoothBeforeRef.current = existing ? { radius: existing.radius, keepFlat: existing.keepFlat } : null
     resetSmooth3D()
     setTool('select')
   }
@@ -8028,6 +8059,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   // simply smoothed again. While the Smooth tool is working on a body it shows
   // the real faces (they're what the keep-flat clicks pick).
   const smoothJobsRef = useRef(new Map())   // group uuid → key being worked out
+  const smoothBeforeRef = useRef(null)   // the Smooth's values before the last Apply (a failed edit puts them back)
   const smoothNoticeRef = useRef(null)      // Smooth feature just applied — report how it went
   const smoothCacheRef = useRef(new Map())  // settings + mesh checksum → smoothed geometry (last few)
   const [smoothWorking, setSmoothWorking] = useState(0)
@@ -8116,12 +8148,14 @@ const App3D = forwardRef(function App3D(props, ref) {
           if (smoothJobsRef.current.get(g.uuid) !== want) return
           showRaw(g)
           g.userData.smoothKey = want   // don't retry the same thing in a loop
-          setBrokenEntry(featId, `Smooth couldn't be done: ${err.message}`)
           if (smoothNoticeRef.current === featId) {
+            // Just applied: refuse it (take the step back off) rather than leave a red step.
             smoothNoticeRef.current = null
-            setCadError(`Smooth couldn't be done: ${err.message}`)
-            setTimeout(() => setCadError(null), 7000)
-          }
+            const before = smoothBeforeRef.current
+            setFeatures(prev => before ? prev.map(x => x.id === featId ? { ...x, ...before } : x) : prev.filter(x => x.id !== featId))
+            setCadError(`Smooth couldn't be done: ${err.message} Nothing was changed.`)
+            setTimeout(() => setCadError(null), 8000)
+          } else setBrokenEntry(featId, `Smooth couldn't be done: ${err.message}`)
         })
         .finally(() => {
           if (smoothJobsRef.current.get(g.uuid) === want) smoothJobsRef.current.delete(g.uuid)
@@ -9436,7 +9470,9 @@ const App3D = forwardRef(function App3D(props, ref) {
     const members = memberSolids.map(s => ({
       solidId: s.id, base: buildBaseWorkerParams(s), ops: buildSolidOpsForWorker(s, allFeatures),
     }))
+    const gen = projectGenRef.current
     const meshData = await cadEngine.joinShapes({ solidId: newSolidId, members, check: true })
+    if (gen !== projectGenRef.current) return   // another project was opened while it ran
     const group = replicadMeshToThree(meshData, memberSolids[0].color, newSolidId)
     // The join went through but OCC says the result is flawed (a hole in its
     // skin) — usually bodies resting almost exactly on each other's surfaces.
@@ -9549,7 +9585,9 @@ const App3D = forwardRef(function App3D(props, ref) {
       const members = memberSolids.map(s => ({
         solidId: s.id, base: buildBaseWorkerParams(s), ops: buildSolidOpsForWorker(s, features),
       }))
+      const gen = projectGenRef.current
       const meshData = await cadEngine.joinShapes({ solidId: newSolidId, members, mode: 'subtract' })
+      if (gen !== projectGenRef.current) return   // another project was opened while it ran
       const color = memberSolids[0].color
       const group = replicadMeshToThree(meshData, color, newSolidId)
       const featId = `subtract-${newSolidId}`
@@ -13166,7 +13204,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   // replayed from its features. Snapshots are a cache, never the source of truth.
   // report (replay harness only): gets one {name, op, ms, featureCount} or
   // {name, op, error} entry per body rebuilt.
-  async function rebuildProjectFromFeatures(loadedFeatures, snapshots = null, report = null) {
+  async function rebuildProjectFromFeatures(loadedFeatures, snapshots = null, report = null, snapshotBroken = null) {
+    const gen = projectGenRef.current, stale = () => gen !== projectGenRef.current
     resetBroken()
     const newSolids = []
     const failed = []
@@ -13183,13 +13222,16 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
     const tRestored = performance.now()
     let rebuiltCount = 0
+    const rebuiltIds = new Set()   // bodies replayed here (they mark their own broken steps)
     for (const feat of loadedFeatures) {
+      if (stale()) return newSolids   // another project was opened — its marks and bodies must not get ours
       if (feat.type === 'sketch' || feat.type === 'fillet' || feat.type === 'shell' || feat.type === 'smooth' || feat.type === 'pattern' || feat.operation === 'cutout') continue
       if (feat.joinedInto) continue
       try {
         let meshData = restored.get(feat.solidId)
         if (!meshData) {
           const tFeat = performance.now()
+          rebuiltIds.add(feat.solidId)
           meshData = await rebuildFeatureSolid(feat, loadedFeatures, newSolids)
           rebuiltCount++
           console.info(`[load] rebuilt "${feat.name || feat.id}" from its features in ${Math.round(performance.now() - tFeat)} ms`)
@@ -13203,6 +13245,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           sourceSolidId: feat.sourceSolidId, mirrorPlane: feat.mirrorPlane,
         })
       } catch (err) {
+        if (stale()) return newSolids
         console.error('Rebuild failed for', feat.name, err)
         // A body that needed another feature which couldn't be built says so,
         // instead of a technical "source not found".
@@ -13212,6 +13255,12 @@ const App3D = forwardRef(function App3D(props, ref) {
         failed.push(`${feat.name || feat.id}: ${err.message || String(err)}`)
         report?.features.push({ name: feat.name || String(feat.id), op: feat.operation || feat.type, error: err.message || String(err) })
       }
+    }
+    if (stale()) return newSolids
+    // Steps the cached bodies were built without (saved with the snapshots) — still shown as broken.
+    if (restored.size) for (const b of snapshotBroken || []) {
+      const f = loadedFeatures.find(x => x.id === b.id)
+      if (f && !rebuiltIds.has(f.solidId)) setBrokenEntry(f.id, b.reason || 'Couldn’t be rebuilt')
     }
     if (failed.length) {
       setCadError(`${failed.length} feature${failed.length > 1 ? 's' : ''} could not be rebuilt and ${failed.length > 1 ? 'are' : 'is'} missing. ${failed[0]}`)
@@ -13267,7 +13316,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           type: 'extrude', name: editingFeat?.name || (revolveAxis ? nextRevolveCutName() : nextCutoutName()), groupId,
           solidId: target.id, sketchId: lastSketch?.id || null,
           depthMm, cutDepthMm, cutDirection, extentMode, color, operation: 'cutout', planeId, profilePts: p, facePlane,
-          revolveAxis, angleDeg, revolveReverse, ...sketchGeom,
+          revolveAxis, angleDeg, revolveReverse, ...sketchGeom, ...(revolveAxis ? {} : { exactBack: true }),
         })
       }
       await rebuildDependentMirrors(target)
@@ -13360,7 +13409,7 @@ const App3D = forwardRef(function App3D(props, ref) {
               } : {}),
             }
           : {
-              pts: p, depthMm: cutDepthMm, planeId, direction: cutDirection,
+              pts: p, depthMm: cutDepthMm, planeId, direction: cutDirection, exactBack: true,
               circle: p.circleMeta || null,
               ...(facePlane ? {
                 normal: [facePlane.normal.x, facePlane.normal.y, facePlane.normal.z], ...(facePlane.free ? { freePlane: true } : {}),
@@ -13391,14 +13440,14 @@ const App3D = forwardRef(function App3D(props, ref) {
             const baseSolid = solids.find(s => s.id === member.solidId)
             if (!baseSolid) continue
             const memberCut = buildCutWorkerParams({
-              ...member, cutDepthMm, cutDirection, extentMode, revolveReverse,
+              ...member, cutDepthMm, cutDirection, extentMode, revolveReverse, ...(member.revolveAxis ? {} : { exactBack: true }),
               angleDeg: member.revolveAxis ? angleDeg : member.angleDeg,
             })
             const meshData = await rebuildSolidChain(baseSolid, { overrideId: member.id, overrideCut: memberCut })
             const group = replicadMeshToThree(meshData, baseSolid.color, baseSolid.id)
             const updatedSolid = { ...baseSolid, group }
             setSolids(prev => prev.map(s => s.id === baseSolid.id ? updatedSolid : s))
-            updatedById.set(member.id, { ...member, depthMm, cutDepthMm, cutDirection, extentMode })
+            updatedById.set(member.id, { ...member, depthMm, cutDepthMm, cutDirection, extentMode, ...(member.revolveAxis ? {} : { exactBack: true }) })
             await rebuildDependentMirrors(updatedSolid)
           }
           setFeatures(prev => prev.map(f => updatedById.get(f.id) || f))
@@ -14803,6 +14852,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       // Extrude treats the word as one shape and nests each letter's holes.
       const sp=textSplinesAt(raw)
       if (!sp) return
+      if (textOverlapsText(sp, splinesRef.current)) { setCadError(TEXT_ON_TEXT_MSG); setTimeout(() => setCadError(null), 5000); return }
       const textId=`text-${Date.now()}`
       commit(snapshot())
       setSplines(p=>[...p, ...sp.map(s=>({...s, textId, ...planeTag()}))])
@@ -17353,7 +17403,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                   ? (sweepProblem() || (sweepTool === 'sweepcut'
                       ? 'Check the preview — the red bodies will be cut — then press Make cut or Enter.'
                       : 'Check the preview, then press Make sweep or Enter.'))
-                  : 'Draw the shape that follows the path (a circle makes a tube), then press Finish.'}
+                  : 'Draw the shape on the green dot (a circle makes a tube), then press Finish.'}
             action={
               !sweepState
                 ? [

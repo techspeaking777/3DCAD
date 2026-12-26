@@ -101,3 +101,19 @@ export function textToSplines(font, text, sizePx, angleDeg, insertPt, samples = 
     ...(c.closed ? { glyph: { segs: c.segs, samples } } : {}),
   }))
 }
+
+// True when words about to be placed (textToSplines output) would sit on top of
+// text already in the sketch — e.g. a second click on the same spot. Overlapping
+// letters cross each other and the sketch can't be made solid.
+export const TEXT_ON_TEXT_MSG = 'There\u2019s already text there \u2014 move the mouse to place more words (Ctrl+Z removes the last ones).'
+export function textOverlapsText(newSplines, splines) {
+  const box = sps => {
+    let x1 = Infinity, y1 = Infinity, x2 = -Infinity, y2 = -Infinity
+    for (const s of sps) for (const p of s.points) { x1 = Math.min(x1, p.x); y1 = Math.min(y1, p.y); x2 = Math.max(x2, p.x); y2 = Math.max(y2, p.y) }
+    return { x1, y1, x2, y2 }
+  }
+  const letterBoxes = sps => sps.filter(s => s.glyph && s.points?.length).map(s => box([s]))
+  const fresh = letterBoxes(newSplines)
+  const old = letterBoxes(splines || [])
+  return fresh.some(a => old.some(b => a.x1 < b.x2 && b.x1 < a.x2 && a.y1 < b.y2 && b.y1 < a.y2))
+}

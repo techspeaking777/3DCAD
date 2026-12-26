@@ -273,7 +273,9 @@ export function serializeProject(features, solids, drawingSheet, snapshots = nul
     splineBuild: SPLINE_BUILD,   // see markLegacySplines
     features: featureObjs,
     ...(snapshots?.length ? {
-      snapshots: { version: SNAPSHOT_FORMAT_VERSION, fingerprint: featuresFingerprint(featureObjs), shapes: snapshots },
+      // `broken` = the steps the cached bodies were built without (a snapshot open replays nothing, so it can't find them).
+      snapshots: { version: SNAPSHOT_FORMAT_VERSION, fingerprint: featuresFingerprint(featureObjs), shapes: snapshots,
+        ...(snapshots.broken?.length ? { broken: snapshots.broken } : {}) },
     } : {}),
     ...(drawingSheet ? { sheet: drawingSheet } : {}),
   }, null, 2)
@@ -389,7 +391,8 @@ export function parseProjectData(data) {
   if (!(data.splineBuild >= SPLINE_BUILD)) {
     for (const f of features) if (featureCreatedMs(f) < SPLINE_CUTOVER_MS) markLegacySplines(f)
   }
-  return { features: migratePatternRecords(features), formatVersion: data.formatVersion, sheet: data.sheet || null, snapshots }
+  const snapshotBroken = snapshots && Array.isArray(snap.broken) ? snap.broken.filter(b => b && b.id != null) : []
+  return { features: migratePatternRecords(features), formatVersion: data.formatVersion, sheet: data.sheet || null, snapshots, snapshotBroken }
 }
 
 // Parses a .trc (or legacy-incompatible) file. Throws if `features` isn't

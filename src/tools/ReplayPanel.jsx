@@ -17,6 +17,8 @@ const DEV_FILES = import.meta.env.DEV
   ? import.meta.glob('/replay-projects/**/*.trc', { query: '?raw', import: 'default' }) : {}
 const DEV_BASELINE = import.meta.env.DEV
   ? import.meta.glob('/replay-projects/baseline.json', { query: '?raw', import: 'default' }) : {}
+// Dev: the same files for scripted tests (round-trip): path → () => Promise<text>.
+if (import.meta.env.DEV) window.__replayFiles = DEV_FILES
 
 const C = { red: '#ff6b6b', amber: '#ffb74d', green: '#7ED957', dim: '#888' }
 const SLOW_MS = 5000

@@ -20,7 +20,7 @@ import { ShapeModeIcon } from './tools/ShapeModePanels.jsx'
 import { SmartStepBar } from './ui/StepRibbon.jsx'
 import { loadJSON, exportDXF, parseDXF, centreDxfResult, saveProjectAs, canPickSaveLocation } from './tools/saveLoad.js'
 import { traceContours, loadImageToCanvas, contoursToLines } from './tools/traceImage.js'
-import { PRESET_FONTS, loadFontFromUrl, loadFontFromFile, textToSplines } from './tools/textGlyphs.js'
+import { PRESET_FONTS, loadFontFromUrl, loadFontFromFile, textToSplines, textOverlapsText, TEXT_ON_TEXT_MSG } from './tools/textGlyphs.js'
 import PageSetupPanel from './tools/PageSetupPanel.jsx'
 import OrthoViewsPanel from './tools/OrthoViewsPanel.jsx'
 import { pageAreaMm } from './tools/orthoViewsMath.js'
@@ -2564,6 +2564,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       // Places the words with their baseline starting here (the tool stays on).
       const sp=textSplinesAt(raw)
       if (!sp) return
+      if (textOverlapsText(sp, splinesRef.current)) { setFollowMsg(TEXT_ON_TEXT_MSG); setTimeout(() => setFollowMsg(null), 5000); return }
       commit(snapshot());setSplines(p=>[...p,...sp])
       return
     }
@@ -4308,7 +4309,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
         ],
         hint: circleTanA && circleTanB ? 'Move to size it (or type a radius), then click to place it.'
           : circleTanA ? 'Click a different circle’s edge.'
-          : circleCenter ? 'Click to set the size — or type a radius and press Enter.'
+          : circleCenter ? 'Click to set the size — or type a radius, press Enter, then click.'
           : tKeyDown ? 'Click a circle’s edge (then a second one) for a circle touching both.'
           : 'Click the centre of the circle.',
         onStepBack: id => { if (id === 1) resetDrawState() },

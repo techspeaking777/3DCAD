@@ -223,7 +223,7 @@ async function gatherAndFuseExportSolids(solidsParams) {
         } else if (op.type === 'shell') {
           shape = applyShell(shape, op)
         } else {
-          shape = cutTolerant(shape, buildCutShape(clampCutDepth(op.params, base)))
+          shape = cutTolerant(shape, buildCutShape(clampCutDepth(op.params, base), shape))
         }
       }
     }
@@ -1619,10 +1619,23 @@ function circleCutAsPolygon(c) {
   return { ...c, pts, circle: null }
 }
 
-function buildCutShape(cut) {
-  const shape = buildCutShapeBase(cut)
-  return cut.xform ? applyCutXform(shape, cut.xform) : shape
+function buildCutShape(cut, target) {
+  const place = sh => cut.xform ? applyCutXform(sh, cut.xform) : sh
+  // The 1 mm entry protrusion (buildExtrudePlain's OVH) keeps a cut from leaving
+  // a skin where its sketch plane lies on the body's surface — but where the
+  // plane is INSIDE the body (an offset/sketch plane through it, a profile
+  // overhanging a taller wall) it removed 1 mm too much. New cuts (exactBack)
+  // leave it off whenever it would touch material; old files build as before.
+  if (target && cut.exactBack && isLinearCut(cut) && cut.direction && cut.direction !== 'both') {
+    const slab = place(buildExtrude({ ...cut, isCut: true, part: 'slab' }))
+    let inside = 0
+    try { const hit = target.intersect(slab); inside = ocVolume(hit.wrapped); hit.delete() } catch { inside = 1 }
+    slab.delete()
+    if (inside > 1e-3) return place(buildExtrude({ ...cut, isCut: true, part: 'exact' }))
+  }
+  return place(buildCutShapeBase(cut))
 }
+const isLinearCut = c => !c.profiles && !c.axis && c.pitchMm === undefined && !c.pathPts3d && !c.pathPts
 
 // Pattern-of-a-cutout copies: the original cut's own geometry, moved by a
 // stored list of rigid ops — [{type:'translate', v:[dx,dy,dz]} | {type:'rotate',
@@ -2349,8 +2362,8 @@ self.onmessage = async function(e) {
         // side to avoid coincident-face OCC failures (see buildCutShape).
         // `cuts` (array): every closed shape of one cutout, removed together.
         cutShape = params.cuts
-          ? params.cuts.map(c => buildCutShape(clampCutDepth(c, params.base)))
-          : buildCutShape(clampCutDepth(params.cut, params.base))
+          ? params.cuts.map(c => buildCutShape(clampCutDepth(c, params.base), base))
+          : buildCutShape(clampCutDepth(params.cut, params.base), base)
       } catch(e) {
         const c0 = params.cut || params.cuts?.[0] || {}
         throw new Error(`Step2-CUT: ${e.message} | planeId=${c0.planeId} facePlane=${!!c0.normal} store=${fromStore}`, { cause: e })
@@ -2389,7 +2402,7 @@ self.onmessage = async function(e) {
         shape = null
         for (const [label, remake] of ladder) {
           try {
-            const tools = all.map(c => buildCutShape(clampCutDepth(isPlainCircleCut(c) ? remake(c) : c, params.base)))
+            const tools = all.map(c => buildCutShape(clampCutDepth(isPlainCircleCut(c) ? remake(c) : c, params.base), base))
             const out = cutTolerant(base, params.cuts ? tools : tools[0])
             if (!cutResultUsable(out)) continue
             const vol = ocVolume(out.wrapped)
@@ -2484,7 +2497,7 @@ self.onmessage = async function(e) {
         } else if (op.type === 'shell') {
           base = applyShell(base, op)
         } else {
-          base = cutTolerant(base, buildCutShape(clampCutDepth(op.params, params.base)))
+          base = cutTolerant(base, buildCutShape(clampCutDepth(op.params, params.base), base))
         }
       }
       // A source rebuilt from its sketch (params.base) comes back where it was
@@ -2528,7 +2541,7 @@ self.onmessage = async function(e) {
             } else if (op.type === 'shell') {
               s = applyShell(s, op)
             } else {
-              s = cutTolerant(s, buildCutShape(clampCutDepth(op.params, m.base)))
+              s = cutTolerant(s, buildCutShape(clampCutDepth(op.params, m.base), s))
             }
           }
           slowStep('join member rebuild', tMember)
@@ -2600,7 +2613,7 @@ self.onmessage = async function(e) {
           } else if (op.type === 'shell') {
             base = applyShell(base, op)
           } else {
-            base = cutTolerant(base, buildCutShape(clampCutDepth(op.params, params.base)))
+            base = cutTolerant(base, buildCutShape(clampCutDepth(op.params, params.base), base))
           }
         }
       } else if (params.sourceSolidId != null && params.sourceSolidId !== params.solidId) {
@@ -3225,7 +3238,7 @@ function sweepAlongPath(params) {
   const analyzer = new oc.BRepCheck_Analyzer(shape.wrapped, true, false)
   const valid = analyzer.IsValid_2()
   analyzer.delete()
-  if (!valid) throw new Error('Sweep failed: could not build a valid solid from this path and profile')
+  if (!valid) throw new Error('Sweep failed: could not build a valid solid from this path and profile — centre the shape on the green dot, and keep it smaller than the path\'s bends')
   return shape
 }
 
@@ -3446,11 +3459,15 @@ function extrudeToBody(params) {
 
 function buildExtrudePlain({ pts, depthMm, planeId, direction='both',
                         normal, origin, uAxis, vAxis, isCut=false, circle=null,
-                        draftAngleDeg=0, draftDirection='out', freePlane=false }) {
+                        draftAngleDeg=0, draftDirection='out', freePlane=false, part='all' }) {
   if (!circle && (!pts||pts.length<3)) throw new Error('Need ≥3 pts')
   const half = depthMm / 2
   // 1mm protrusion on the entry face prevents OCC coincident-face Boolean failures
   const OVH = isCut ? 1 : 0
+  // part (cuts only, see buildCutShape): 'all' = the cut with its 1 mm entry
+  // protrusion; 'exact' = without it; 'slab' = the protrusion alone.
+  const span = (off, len, exactOff, slabOff) => part === 'exact' ? [exactOff, len - OVH]
+    : part === 'slab' ? [slabOff, OVH] : [off, len]
 
   // A profile's nested loops (pts.holes — resolveNestedHoles in
   // extrudeMath.js) go into the SAME face as the outline (extrudes AND cuts), so the plate comes
@@ -3482,17 +3499,20 @@ function buildExtrudePlain({ pts, depthMm, planeId, direction='both',
       // (Not on an offset plane — freePlane — which isn't on a face: there
       // 'front' is +normal like a work plane, so the cut can go either side.)
       // Put profile depthMm inside the solid and extrude outward through the face + OVH.
-      shape = profileWithHoles(pts, planeId, -depthMm, normal, origin, uAxis, circle).extrude(depthMm + OVH)
+      const [o, l] = span(-depthMm, depthMm + OVH, -depthMm, 0)
+      shape = profileWithHoles(pts, planeId, o, normal, origin, uAxis, circle).extrude(l)
     } else {
       // Work plane, or a regular (non-cut) extrude off a face: profile sits right at the
       // face/plane and grows outward by depthMm. Applying the cutout's "profile inside,
       // extrude back out to the face" math here for a plain extrude would build the new
       // solid entirely inside the existing one — geometrically valid but invisible.
-      shape = profileWithHoles(pts, planeId, -OVH, normal, origin, uAxis, circle).extrude(depthMm + OVH)
+      const [o, l] = span(-OVH, depthMm + OVH, 0, -OVH)
+      shape = profileWithHoles(pts, planeId, o, normal, origin, uAxis, circle).extrude(l)
     }
   } else if (direction === 'back') {
     // Profile stays at depth; extend extrude by OVH so exit face clears the solid boundary.
-    shape = profileWithHoles(pts, planeId, -depthMm, normal, origin, uAxis, circle).extrude(depthMm + OVH)
+    const [o, l] = span(-depthMm, depthMm + OVH, -depthMm, 0)
+    shape = profileWithHoles(pts, planeId, o, normal, origin, uAxis, circle).extrude(l)
   } else {
     // 'both': sketch at -half, extrude +depth → symmetric around sketch plane (no coincident face)
     shape = profileWithHoles(pts, planeId, -half, normal, origin, uAxis, circle).extrude(depthMm)

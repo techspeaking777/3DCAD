@@ -525,6 +525,7 @@ function buildCutWorkerParamsBase(cutFeat) {
     return {
       profiles: cutFeat.profiles.map(loftWorkerProfile),
       normal: cutFeat.normal, viewNormal: cutFeat.viewNormal, origin: cutFeat.origin, uAxis: cutFeat.uAxis, ruled: !!cutFeat.ruled, curved: !!cutFeat.curved,
+      ...(cutFeat.exactEnds ? { exactEnds: true } : {}),   // no 1 mm extra at an end inside the body (worker buildCutShape)
     }
   }
   if (cutFeat.revolveAxis) {
@@ -544,6 +545,7 @@ function buildCutWorkerParamsBase(cutFeat) {
       pathPts: cutFeat.pathPts, pathPts3d: cutFeat.pathPts3d, projDir: cutFeat.projDir, planeId: cutFeat.planeId,
       normal: cutFeat.normal, origin: cutFeat.origin, uAxis: cutFeat.uAxis,
       profilePts: cutFeat.profilePts, profileCircle: cutFeat.profileCircle,
+      ...(cutFeat.exactEnds ? { exactEnds: true } : {}),
     }
   }
   // Spring cutout (see commitSpring's isSpringCut branch) — the sketch plane
@@ -10420,7 +10422,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       const editingFeat = editingId ? features.find(f => f.id === editingId) : null
       const cutParams = {
         profiles: profiles.map(loftWorkerProfile),
-        normal, viewNormal, origin, uAxis, ruled, curved,
+        normal, viewNormal, origin, uAxis, ruled, curved, exactEnds: true,
       }
       try {
         let targets, oldMembers = []
@@ -10457,7 +10459,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           newFeats.push({
             id: reuseId ? editingId : `loftcutout-${target.id}-${Date.now()}-${newFeats.length}`,
             type: 'extrude', operation: 'cutout', name: editingFeat?.name || nextLoftCutName(), groupId,
-            solidId: target.id, normal, origin, uAxis, vAxis, viewNormal, profiles, ruled, curved, color: '#e05a4e',
+            solidId: target.id, normal, origin, uAxis, vAxis, viewNormal, profiles, ruled, curved, exactEnds: true, color: '#e05a4e',
           })
           await rebuildDependentMirrors(target)
         }
@@ -10571,7 +10573,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (isSweepCut) {
       const cutParams = {
         ...pathFields, planeId, normal, origin, uAxis,
-        profilePts: profile.pts, profileCircle: profile.circle,
+        profilePts: profile.pts, profileCircle: profile.circle, exactEnds: true,
       }
       try {
         const sweepBox = projected ? sweepPathBoxPx3d(projected.pathPts3d, profile) : sweepPathBoxPx(path, profile, basis)
@@ -10589,7 +10591,7 @@ const App3D = forwardRef(function App3D(props, ref) {
             id: `sweepcut-${target.id}-${Date.now()}-${newFeats.length}`,
             type: 'extrude', operation: 'cutout', name: nextCutoutName(),
             solidId: target.id, ...pathFields, planeId, normal, origin, uAxis, vAxis,
-            profilePts: profile.pts, profileCircle: profile.circle, color: '#e05a4e',
+            profilePts: profile.pts, profileCircle: profile.circle, exactEnds: true, color: '#e05a4e',
           })
           await rebuildDependentMirrors(target)
         }

@@ -1633,7 +1633,43 @@ function buildCutShape(cut, target) {
     slab.delete()
     if (inside > 1e-3) return place(buildExtrude({ ...cut, isCut: true, part: 'exact' }))
   }
+  // Loft / sweep cuts: the same 1 mm margin is added at their ENDS. New ones
+  // (exactEnds) keep it only at an end that sits outside the body, so a blind
+  // pocket or slot is exactly the size drawn; old files build as before.
+  if (target && cut.exactEnds && (cut.profiles || cut.pathPts || cut.pathPts3d)) {
+    try { return cut.profiles ? exactEndsLoftCut(cut, target, place) : exactEndsSweepCut(cut, target, place) }
+    catch (e) { diag('exact cut ends skipped', e?.message || e) }
+  }
   return place(buildCutShapeBase(cut))
+}
+// Volume of target ∩ shape. A failed boolean counts as "touches".
+function overlapOf(target, sh) {
+  try { const hit = target.intersect(sh); const v = ocVolume(hit.wrapped); hit.delete(); return v } catch { return 1 }
+}
+function exactEndsLoftCut(cut, target, place) {
+  // The old margin moved the end profiles 1 mm out, which also changed the taper.
+  // Here the loft is built exactly as drawn, and a 1 mm prism of the end profile is
+  // added only at an end that sits outside the body (on a face — stops a skin).
+  const ps = cut.profiles
+  let shape = place(buildLoft(cut))
+  const slab = (p, a, b) => place(buildLoft({ ...cut, ruled: true, curved: false,
+    profiles: [{ ...p, tip: undefined, offsetMm: a }, { ...p, tip: undefined, offsetMm: b }] }))
+  const addEnd = (p, a, b) => {
+    const sl = slab(p, a, b)
+    if (overlapOf(target, sl) <= 1e-3) { const f = fuseTolerant(shape, sl); shape.delete(); shape = f }
+    sl.delete()
+  }
+  const first = ps[0], last = ps[ps.length - 1]
+  addEnd(first, first.offsetMm - LOFT_CUT_OVH_MM, first.offsetMm)
+  if (!last.tip) addEnd(last, last.offsetMm, last.offsetMm + LOFT_CUT_OVH_MM)
+  return shape
+}
+function exactEndsSweepCut(cut, target, place) {
+  // Only the far end has a margin. If it removes material, the end is inside the body.
+  const plain = place(buildSweep(cut))
+  const ext = place(buildSweep(cut.pathPts3d ? extendSweepCutPath3d(cut) : extendSweepCutPath(cut)))
+  if (overlapOf(target, ext) - overlapOf(target, plain) > 1e-3) { ext.delete(); return plain }
+  plain.delete(); return ext
 }
 const isLinearCut = c => !c.profiles && !c.axis && c.pitchMm === undefined && !c.pathPts3d && !c.pathPts
 

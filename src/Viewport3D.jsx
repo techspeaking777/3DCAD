@@ -181,17 +181,24 @@ function flattenPts3(pts) {
   return arr
 }
 
+// Firm Include Edge copies get their own bright, thick style so they show over
+// the body edge they were copied from (a normal thin line vanished there).
+// Construction copies keep their dashed-orange style.
+const INCLUDED_EDGE_COLOR = 0xD500F9
+const lineStyle = e => e.style || (e.includedEdge ? 'included' : undefined)
+
 function makeHaloLine(pts, color, style) {
   const positions = flattenPts3(pts)
   // LineMaterial's dash support is a single uniform dash+gap cycle, not a true
   // alternating dash-dot pattern — 'axis' just uses a distinct dark color +
   // dashing instead of fighting the shader for an exact centerline look.
   const isDashed = style === 'dashed' || style === 'axis'
-  const coreColor = style === 'construction' ? 0xff9800 : style === 'axis' ? 0x222222 : color
+  const included = style === 'included'
+  const coreColor = style === 'construction' ? 0xff9800 : style === 'axis' ? 0x222222 : included ? INCLUDED_EDGE_COLOR : color
 
   const haloGeo = new LineGeometry(); haloGeo.setPositions(positions)
   const haloMat = new LineMaterial({
-    color: 0xffffff, linewidth: 4, worldUnits: false,
+    color: 0xffffff, linewidth: included ? 6 : 4, worldUnits: false,
     depthTest: false, transparent: true, opacity: 0.85,
     resolution: LINE_RESOLUTION,
   })
@@ -200,7 +207,7 @@ function makeHaloLine(pts, color, style) {
 
   const coreGeo = new LineGeometry(); coreGeo.setPositions(positions)
   const coreMat = new LineMaterial({
-    color: coreColor, linewidth: 1.6, worldUnits: false,
+    color: coreColor, linewidth: included ? 3 : 1.6, worldUnits: false,
     depthTest: false, transparent: true, opacity: 1.0,
     dashed: isDashed, dashScale: 4, dashSize: isDashed ? 2 : 1, gapSize: isDashed ? 1 : 1,
     resolution: LINE_RESOLUTION,
@@ -303,12 +310,12 @@ function buildFill(pts, plane, facePlane, color=0xaaccff) {
 
 function buildLine(l, color=0x111111) {
   const p=l.plane, fp=l.facePlane
-  return makeHaloLine([pt2three(l.x1,l.y1,p,fp),pt2three(l.x2,l.y2,p,fp)], color, l.style)
+  return makeHaloLine([pt2three(l.x1,l.y1,p,fp),pt2three(l.x2,l.y2,p,fp)], color, lineStyle(l))
 }
 function buildCircle(c, color=0xffdd44) {
   const p=c.plane, fp=c.facePlane, SEG=64, pts=[]
   for (let i=0;i<=SEG;i++){const a=(i/SEG)*Math.PI*2; pts.push(pt2three(c.cx+Math.cos(a)*c.r,c.cy+Math.sin(a)*c.r,p,fp))}
-  return makeHaloLine(pts, color, c.style)
+  return makeHaloLine(pts, color, lineStyle(c))
 }
 function buildArc(arc, color=0xffdd44) {
   const p=arc.plane, fp=arc.facePlane, SEG=64
@@ -317,13 +324,13 @@ function buildArc(arc, color=0xffdd44) {
   const TWO_PI=Math.PI*2, start=arc.startAngle
   const span=((arc.endAngle-start)%TWO_PI+TWO_PI)%TWO_PI||TWO_PI, steps=Math.max(4,Math.round(SEG*span/(Math.PI*2))), pts=[]
   for (let i=0;i<=steps;i++){const a=start+(i/steps)*span; pts.push(pt2three(arc.cx+Math.cos(a)*arc.r,arc.cy+Math.sin(a)*arc.r,p,fp))}
-  return makeHaloLine(pts, color, arc.style)
+  return makeHaloLine(pts, color, lineStyle(arc))
 }
 function buildSpline(sp, color=0xffdd44) {
   if (sp.points.length<2) return null
   const p=sp.plane, fp=sp.facePlane
   const sampled=sp.polyline?sp.points:sampleSpline(sp.points,sp.closed,16)
-  return makeHaloLine(sampled.map(s=>pt2three(s.x,s.y,p,fp)), color, sp.style)
+  return makeHaloLine(sampled.map(s=>pt2three(s.x,s.y,p,fp)), color, lineStyle(sp))
 }
 
 // ── XY grid ───────────────────────────────────────────────────────────────────

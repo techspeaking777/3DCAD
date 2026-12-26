@@ -2374,8 +2374,11 @@ const App3D = forwardRef(function App3D(props, ref) {
   // already initialized before the draw effect's dependency array below
   // references it.
   const [includeEdgeHover, setIncludeEdgeHover] = useState(null)   // {solidId, edgeId, point} | null
-  const [includeEdgeSel, setIncludeEdgeSel] = useState([])         // [{solidId, edgeId}] picked so far this session
-  const includeEdgeBusyRef = useRef(false)                          // an edgeChain lookup is in flight — ignore clicks
+  // Edges already copied = read from the sketch itself (each copy carries
+  // `edgeKeys`), so Ctrl+Z / Delete free the edge to be picked again — a
+  // separate list kept marking undone edges as taken and swallowed the click.
+  const includedEdgeKeys = new Set([...lines, ...circles, ...arcs, ...splines].flatMap(e => e.edgeKeys || []))
+  const includeEdgeBusyRef = useRef(false)                         // an edgeChain lookup is in flight — ignore clicks
   // How the next included edge is drawn: false = firm (part of the new profile),
   // true = construction (reference/snapping only, ignored when the profile is
   // built). Kept across picks and tool re-entries, so a run of reference edges
@@ -3369,7 +3372,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     // ── Include Edge: click edges on the bodies to copy them into the sketch ──
     if (tool === 'includeedge') {
       const color = '#4FC3F7'
-      const n = includeEdgeSel.length
+      const n = includedEdgeKeys.size
       return {
         op: 'INCLUDE EDGE', color,
         steps: [{ id: 1, label: 'Pick edges' }],
@@ -6245,7 +6248,6 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   function resetIncludeEdge() {
     setIncludeEdgeHover(null)
-    setIncludeEdgeSel([])
   }
 
   // Mouse move while the tool is armed — raycast against every solid's edges
@@ -6266,7 +6268,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   function handleIncludeEdgeClick(e) {
     if (tool !== 'includeedge' || !includeEdgeHover) return false
     const hit = includeEdgeHover
-    const already = includeEdgeSel.some(s => s.solidId===hit.solidId && s.edgeId===hit.edgeId)
+    const already = includedEdgeKeys.has(`${hit.solidId}:${hit.edgeId}`)
     if (already || includeEdgeBusyRef.current) return true
     // A curved edge (spline/ellipse) brings the curved edges that flow
     // smoothly into it along, as ONE piece built from the true curve (see
@@ -6300,12 +6302,11 @@ const App3D = forwardRef(function App3D(props, ref) {
     // flag, because that flag is exactly what makes detectProfiles count a
     // construction line as a boundary anyway; without it the edge is pure
     // reference (dashed, snappable, ignored when the solid is built).
-    const mark = includeEdgeConstruction ? { style:'construction' } : { includedEdge:true }
+    const mark = { ...(includeEdgeConstruction ? { style:'construction' } : { includedEdge:true }), edgeKeys: edgeIds.map(id => `${solidId}:${id}`) }
     if (geo.lines.length)   setLines  (prev => [...prev, ...geo.lines  .map(s => ({ ...s, ...mark, ...tag }))])
     if (geo.circles.length) setCircles(prev => [...prev, ...geo.circles.map(s => ({ ...s, ...mark, ...tag }))])
     if (geo.arcs.length)    setArcs   (prev => [...prev, ...geo.arcs   .map(s => ({ ...s, ...mark, ...tag }))])
     if (geo.splines.length) setSplines(prev => [...prev, ...geo.splines.map(s => ({ ...s, ...mark, ...tag }))])
-    setIncludeEdgeSel(prev => [...prev, ...edgeIds.map(edgeId => ({ solidId, edgeId }))])
   }
 
   // ── Feature tree helpers ─────────────────────────────────────────────────

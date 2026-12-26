@@ -9403,12 +9403,15 @@ const App3D = forwardRef(function App3D(props, ref) {
     const members = memberSolids.map(s => ({
       solidId: s.id, base: buildBaseWorkerParams(s), ops: buildSolidOpsForWorker(s, allFeatures),
     }))
-    const meshData = await cadEngine.joinShapes({ solidId: newSolidId, members })
+    const meshData = await cadEngine.joinShapes({ solidId: newSolidId, members, check: true })
     const group = replicadMeshToThree(meshData, memberSolids[0].color, newSolidId)
     // The join went through but OCC says the result is flawed (a hole in its
     // skin) — usually bodies resting almost exactly on each other's surfaces.
     if (meshData.joinFlawed) {
       setCadError('The joined body has a flaw — some bodies sit almost exactly on each other\'s surfaces, so a face may be missing. Make them overlap a little (e.g. extrude up to the body), then join again.')
+      setTimeout(() => setCadError(null), 12000)
+    } else if (meshData.joinSuspect) {
+      setCadError('This join may be missing a piece — some parts only just touch. Make them overlap a little (e.g. extrude 0.5 mm into the other part), then join again.')
       setTimeout(() => setCadError(null), 12000)
     }
 
@@ -9422,7 +9425,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       ...prev.map(f => memberFeats.some(m => m.id === f.id) ? { ...f, joinedInto: joinFeatId } : f),
       { id: joinFeatId, type: 'extrude', name: joinName, operation: 'join',
         solidId: newSolidId, memberFeatureIds: memberFeats.map(f => f.id), memberSolidIds: memberSolids.map(s => s.id),
-        color: memberSolids[0].color },
+        color: memberSolids[0].color, checked: true },
     ])
   }
 
@@ -11128,7 +11131,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       const order = (joinFeat.memberFeatureIds || []).map(id => feats.find(f => f.id === id)?.solidId)
       members.sort((a, b) => order.indexOf(a.solidId) - order.indexOf(b.solidId))
     }
-    const meshData = await cadEngine.joinShapes({ solidId: joinSolid.id, members, mode: joinFeat.booleanOp })
+    const meshData = await cadEngine.joinShapes({ solidId: joinSolid.id, members, mode: joinFeat.booleanOp, check: !!joinFeat.checked })
     return { meshData, baseWorkerParams: null }
   }
 

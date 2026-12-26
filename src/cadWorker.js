@@ -115,17 +115,79 @@ function askHelper(job) {
     self.postMessage({ type:'helperJob', jobId, job })
   })
 }
-async function fuseJoinTimed(shapes) {
+// `check` (joins made since the check shipped — feature `checked`; old ones
+// build as before) = checkJoin in the helper too, under its own time limit
+// (over it, the join is kept unchecked). Returns { shape, suspect }.
+const JOIN_CHECK_LIMIT_MS = 10000
+async function fuseJoinTimed(shapes, check) {
   const data = shapes.map(s => s.serialize())
   for (const safe of [false, true]) {
     const r = await askHelper({ type:'joinFuse', params:{ shapes:data, safe }, limitMs: safe ? JOIN_TIME_LIMIT_MS / 2 : JOIN_TIME_LIMIT_MS })
-    if (r.unavailable) return fuseJoinMembers(shapes, false)
+    if (r.unavailable) return { shape: fuseJoinMembers(shapes, false), suspect: false }
     if (r.timedOut) { diag(safe ? 'join stuck' : 'join tidy-up timed out'); continue }
     for (const d of r.diags || []) diag(d.kind, d.detail)
     if (r.error) throw new Error(r.error)
-    return deserializeShape(r.data)
+    let shape = deserializeShape(r.data), suspect = false
+    if (check && !safe) {
+      const c = await askHelper({ type:'joinCheck', params:{ shapes:data, result:r.data }, limitMs: JOIN_CHECK_LIMIT_MS })
+      if (c.retry) { diag('join exact retry'); shape.delete(); shape = deserializeShape(c.retry) }
+      else if (c.suspect) { diag('join volume mismatch'); suspect = true }
+      else if (!c.ok) diag('join check skipped', c.timedOut ? 'timed out' : '')
+    }
+    return { shape, suspect }
   }
   throw new Error('The join got stuck — make the bodies overlap a little instead of only touching, then join again.')
+}
+
+// Does the joined body hold what its parts hold? A fuzzy join can come back
+// "valid" yet missing material (Tape dispenser: a plate sunk 0.03 mm into a
+// disc lost 1,660 mm³). Reference = the same join done exact. Volumes agree →
+// fine. Disagree → the exact one, tidied, if it is valid, keeps its volume and
+// its mesh is sound (an exact join there meshed a 731 mm² face as 19,526 mm²);
+// otherwise the app warns. Runs in the helper (see fuseJoinTimed).
+const joinVolTol = v => Math.max(1, Math.abs(v) * 0.005)
+function meshIsSound(s) {
+  const oc = getOC()
+  s.mesh({ tolerance:0.02, angularTolerance:10 })
+  for (const f of s.faces) {
+    const g = new oc.GProp_GProps_1()
+    oc.BRepGProp.SurfaceProperties_1(f.wrapped, g, false, false)
+    const area = g.Mass()
+    g.delete()
+    const tri = f.triangulation(0)
+    let meshArea = 0
+    if (tri) {
+      const v = tri.vertices, t = tri.trianglesIndexes
+      for (let i = 0; i + 2 < t.length; i += 3) {
+        const [p, q, r] = [t[i], t[i + 1], t[i + 2]].map(k => [v[3 * k], v[3 * k + 1], v[3 * k + 2]])
+        const u = [q[0] - p[0], q[1] - p[1], q[2] - p[2]], w = [r[0] - p[0], r[1] - p[1], r[2] - p[2]]
+        meshArea += Math.hypot(u[1] * w[2] - u[2] * w[1], u[2] * w[0] - u[0] * w[2], u[0] * w[1] - u[1] * w[0]) / 2
+      }
+    }
+    if (Math.abs(meshArea - area) > Math.max(1, area * 0.02)) return false
+  }
+  return true
+}
+function checkJoin(shapes, result) {
+  const vols = shapes.map(s => ocVolume(s.wrapped))
+  const vMax = Math.max(...vols), vSum = vols.reduce((a, b) => a + b, 0)
+  const inBounds = v => v >= vMax - joinVolTol(vMax) && v <= vSum + joinVolTol(vSum)
+  const vR = ocVolume(result.wrapped)
+  let exact
+  try { exact = shapes.reduce((a, b) => fuseOnce(a, b, 0, false)) } catch { return inBounds(vR) ? { skipped:true } : { suspect:true } }
+  const vE = ocVolume(exact.wrapped)
+  // No trustworthy reference (exact didn't weld, or its volume is impossible).
+  if ([...exact._iterTopo('solid')].length !== 1 || !inBounds(vE)) return inBounds(vR) ? { skipped:true } : { suspect:true }
+  let tidy = exact
+  try {
+    if (Math.abs(vR - vE) <= joinVolTol(vE)) return { ok:true }
+    try { tidy = unifiedCopy(exact) } catch { try { tidy = unifiedCopy(exact, false) } catch { /* keep it untidied */ } }
+    if (shapeIsValid(tidy) && Math.abs(ocVolume(tidy.wrapped) - vE) <= joinVolTol(vE) && meshIsSound(tidy)) return { retry: tidy.serialize() }
+    return { suspect:true }
+  } finally {
+    exact.delete()
+    if (tidy !== exact) tidy.delete()
+  }
 }
 function fuseOnce(a, b, fuzzy, simplify) {
   const [r, gc] = localGC()
@@ -1841,6 +1903,14 @@ self.onmessage = async function(e) {
       self.postMessage({ type:'result', id, joined: { ...joined, diags: diagLog.splice(0) } })
       return
     }
+    if (type==='joinCheck') {
+      const shapes = params.shapes.map(t => deserializeShape(t)), result = deserializeShape(params.result)
+      let check
+      try { check = checkJoin(shapes, result) } catch (err) { check = { skipped:true, error: String(err?.message || err) } }
+      finally { for (const s of [...shapes, result]) { try { s.delete() } catch { /* already freed */ } } }
+      self.postMessage({ type:'result', id, joined: check })
+      return
+    }
     if (type==='shapeHealth') {
       const health = []
       for (const solidId of params.solidIds) {
@@ -2135,6 +2205,7 @@ self.onmessage = async function(e) {
     let shape
     let filletPartial = null   // fillet3d with partial:true — which picked edges rounded / didn't
     let joinFlawed = false     // joinShapes: OCC says the joined body is invalid (App3D warns)
+    let joinSuspect = false    // joinShapes: the join check found missing material (App3D warns)
     if (type==='extrude'||type==='cutout') {
       shape = buildExtrude(params)
       if (params.solidId) shapeStore.set(params.solidId, shape)
@@ -2494,7 +2565,7 @@ self.onmessage = async function(e) {
         }
         if (params.solidId) shapeStore.set(params.solidId, shape)
       } else {
-      shape = await fuseJoinTimed(shapes)
+      ;({ shape, suspect: joinSuspect } = await fuseJoinTimed(shapes, params.check))
       // A join can come back as ONE solid that is still broken — a hole in its
       // skin (zz-tyre-grousers.trc: a tyre + a projected sweep + 9 Pattern
       // copies of it; a back face went missing). Each grouser joins the tyre
@@ -2579,7 +2650,7 @@ self.onmessage = async function(e) {
     if (!shape) throw new Error('Null shape')
     const faces = shape.mesh({ tolerance:0.05, angularTolerance:30 })
     const edges = stripSeamEdges(shape, shape.meshEdges({ keepMesh:true }))
-    self.postMessage({ type:'result', id, faces, edges, ...(softenInfo ? { soften: softenInfo } : {}), ...(filletPartial ? { filletPartial } : {}), ...(joinFlawed ? { joinFlawed } : {}) })
+    self.postMessage({ type:'result', id, faces, edges, ...(softenInfo ? { soften: softenInfo } : {}), ...(filletPartial ? { filletPartial } : {}), ...(joinFlawed ? { joinFlawed } : {}), ...(joinSuspect ? { joinSuspect } : {}) })
   } catch(err) {
     // Full detail stays in the console for debugging; the message that goes to
     // the app (and the red banner students see) is plain English.

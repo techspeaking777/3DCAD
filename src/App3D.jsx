@@ -3893,7 +3893,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
     if (!projectData && !legacyData) {
       setLoadError(parseErr?.message || 'Could not open file')
-      setTimeout(()=>setLoadError(null), 3000)
+      setTimeout(()=>setLoadError(null), 7000)
       return
     }
     resetAllToolState()
@@ -8210,17 +8210,34 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   // "Updating the model…" banner whenever the CAD worker has been busy for
   // more than 1.5 s (a long edit rebuild, a heavy project opening, …).
+  // Busy for over a minute ('long') adds the way out: reload + CONTINUE keeps the work.
   const [engineBusy, setEngineBusy] = useState(false)
   useEffect(() => {
     let since = null
     const t = setInterval(() => {
       if (cadEngine.pendingCount > 0) {
         if (since == null) since = performance.now()
-        if (performance.now() - since > 1500) setEngineBusy(true)
+        const ms = performance.now() - since
+        if (ms > 1500) setEngineBusy(ms > 60000 ? 'long' : true)
       } else { since = null; setEngineBusy(false) }
     }, 250)
     return () => clearInterval(t)
   }, [])
+
+  // The CAD worker died (cadEngine onStopped): nothing more can be built in
+  // this page. A red bar says so; Reload writes the recovery copy (recipe —
+  // no snapshots, the engine is gone) first, so CONTINUE brings the work back.
+  const [engineStopped, setEngineStopped] = useState(cadEngine.isStopped)
+  useEffect(() => cadEngine.onStopped(() => setEngineStopped(true)), [])
+  async function reloadAfterEngineStop() {
+    try {
+      if (features.length) {
+        const text = serializeProject(features, solids, props.getSheetData?.())
+        await saveRecovery({ text, name: projectName, savedAt: Date.now(), features: features.length })
+      }
+    } catch { /* reload anyway */ }
+    location.reload()
+  }
 
   // Model health: re-measured whenever the bodies change while the panel is open.
   const healthSeqRef = useRef(0)
@@ -16466,7 +16483,18 @@ const App3D = forwardRef(function App3D(props, ref) {
           background:'#1d3a5c',color:'#fff',padding:'8px 18px',borderRadius:8,
           zIndex:9999,fontFamily:'monospace',fontSize:12,pointerEvents:'none',
           boxShadow:'0 4px 12px rgba(0,0,0,0.5)'}}>
-          Updating the model…
+          {engineBusy === 'long' ? 'Still updating the model… If it never finishes, reload the page and click CONTINUE — your work is kept.' : 'Updating the model…'}
+        </div>
+      )}
+
+      {engineStopped && (
+        <div role="alert" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',
+          background:'#8c2a2a',color:'#fff',padding:'10px 18px',borderRadius:8,maxWidth:'min(640px, 90vw)',
+          zIndex:10000,fontFamily:'monospace',fontSize:12,display:'flex',alignItems:'center',gap:14,
+          boxShadow:'0 4px 12px rgba(0,0,0,0.5)'}}>
+          <span>The CAD engine stopped (the computer may be low on memory). Your work is kept — click Reload, then CONTINUE.</span>
+          <button onClick={reloadAfterEngineStop} style={{flex:'none',background:'#fff',color:'#8c2a2a',border:'none',
+            borderRadius:6,padding:'6px 14px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Reload</button>
         </div>
       )}
 

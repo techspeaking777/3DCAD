@@ -2705,6 +2705,12 @@ self.onmessage = async function(e) {
     // the app (and the red banner students see) is plain English.
     console.error('[CAD worker]', type, err)
     self.postMessage({ type:'error', id, message: friendlyCadMessage(type, err) })
+    // OCC out of memory / aborted: the WASM engine can't be trusted after this.
+    const rawErr = String(err?.message ?? err)
+    if (/Aborted\(|out of memory|\bOOM\b|Memory\.grow/i.test(rawErr)) {
+      diag('engine stopped', rawErr.slice(0, 120))
+      self.postMessage({ type:'fatal', message: rawErr.slice(0, 200) })
+    }
   }
 }
 

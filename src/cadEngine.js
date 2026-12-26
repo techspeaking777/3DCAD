@@ -16,7 +16,27 @@ class CadEngine {
     this._pending = new Map()   // id → { resolve, reject }
     this._readyPromise = null
     this._idCounter = 0
+    this._stopped = false        // the worker died (see _markStopped) — every request fails at once
+    this._stopListeners = new Set()
   }
+
+  // The worker can't go on (an uncaught error, or OCC out of memory / aborted):
+  // fail every waiting request now instead of leaving the app on "Updating the
+  // model…" for good, and tell the app (onStopped) so it can offer a reload.
+  _markStopped(reason) {
+    if (this._stopped) return
+    this._stopped = true
+    console.error('[cadEngine] CAD engine stopped:', reason)
+    for (const p of this._pending.values()) p.reject(Object.assign(new Error('the CAD engine stopped'), { engineStopped: true }))
+    this._pending.clear()
+    try { this._worker?.terminate() } catch { /* already gone */ }
+    for (const fn of this._stopListeners) { try { fn(reason) } catch { /* listener bug */ } }
+  }
+
+  /** Calls fn(reason) once if the CAD worker dies; returns an unsubscribe function. */
+  onStopped(fn) { this._stopListeners.add(fn); return () => this._stopListeners.delete(fn) }
+
+  get isStopped() { return this._stopped }
 
   // ── Lazy worker init ────────────────────────────────────────────────────────
 
@@ -38,6 +58,8 @@ class CadEngine {
           resolve()
           return
         }
+
+        if (type === 'fatal') { this._markStopped(message || 'fatal'); return }
 
         if (type === 'helperJob') {
           const worker = this._worker
@@ -90,6 +112,7 @@ class CadEngine {
       this._worker.onerror = (err) => {
         console.error('CAD worker error:', err)
         reject(new Error(err.message))
+        if (this._ready) this._markStopped(err.message || 'worker error')
       }
     })
 
@@ -143,6 +166,7 @@ class CadEngine {
   // ── Public API ──────────────────────────────────────────────────────────────
 
   async _send(type, params) {
+    if (this._stopped) throw Object.assign(new Error('the CAD engine stopped'), { engineStopped: true })
     await this._ensureWorker()
     const id = ++this._idCounter
     return new Promise((resolve, reject) => {

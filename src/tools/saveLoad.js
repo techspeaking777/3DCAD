@@ -403,10 +403,13 @@ export function loadProjectFile(file) {
     if (!file) return reject(new Error('No file'))
     const reader = new FileReader()
     reader.onload = e => {
+      const text = e.target.result
+      if (!text || !text.trim()) return reject(new Error("This file is empty — it didn't finish saving. Your last work may be under CONTINUE on the start screen."))
       try {
-        resolve(parseProjectData(JSON.parse(e.target.result)))
+        resolve(parseProjectData(JSON.parse(text)))
       } catch (err) {
-        reject(err.message === 'Not a project file (no feature tree)' ? err : new Error('Could not parse file'))
+        reject(err.message === 'Not a project file (no feature tree)' ? new Error("That isn't a Retro CAD project file.")
+          : new Error("This file is damaged (cut short or not a project). Your last work may be under CONTINUE on the start screen."))
       }
     }
     reader.onerror = () => reject(new Error('File read error'))

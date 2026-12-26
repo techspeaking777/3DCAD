@@ -118,7 +118,7 @@ export default {
 
     // ── print it ──
     { say: 'Your phone holder is built! Click EXPORT STL to save it for the 3D printer.', point: 'export-stl', done: s => s.tool === 'exportstl' },
-    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s0.tool === 'exportstl' && s.tool !== 'exportstl' },
+    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s.stlExports > s0.stlExports },
     { say: 'You made a phone holder! Print the stand and the base, then slot the stand in and thread the cable through.', final: true },
   ],
 }

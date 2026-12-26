@@ -261,7 +261,7 @@ export function IconMirror({ active }) {
 }
 
 export function IconCenter({ active }) {
-  return <SketchIcon label="CENTRE" color={SK.transform} active={active}>{({ c, g }) => <>
+  return <SketchIcon label="TO ORIGIN" color={SK.transform} active={active}>{({ c, g }) => <>
     <path d="M24 3 V45 M3 24 H45" stroke={g} strokeWidth="1" strokeDasharray="6 2 1.5 2"/>
     <rect x="31" y="3" width="13" height="13" stroke={g} strokeWidth="1.7" strokeDasharray={DASH}/>
     <rect x="15" y="15" width="18" height="18" stroke={c} strokeWidth={SW} fill={c} fillOpacity="0.1"/>

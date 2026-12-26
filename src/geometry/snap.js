@@ -198,9 +198,14 @@ export function getGeoSnap(pos,lines,circles,arcs,excludePt,allowTan=false,splin
     }
   })
 
-  // The origin wins over everything else close by (a line end sitting on it included).
+  // The origin wins over on-line / on-circle snaps and a point sitting on it,
+  // but not over a nearer point of its own (zoomed out, a line end 5 mm from
+  // the origin lost to it even with the cursor right on the end).
   if (snapOrigin&&!(excludePt&&Math.hypot(snapOrigin.x-excludePt.x,snapOrigin.y-excludePt.y)<excl)) {
-    if (Math.hypot(pos.x-snapOrigin.x,pos.y-snapOrigin.y)<sd) best={x:snapOrigin.x,y:snapOrigin.y,type:'origin'}
+    const od=Math.hypot(pos.x-snapOrigin.x,pos.y-snapOrigin.y)
+    const nearerPoint=best&&!['online','oncircle','tan'].includes(best.type)&&bestDist<od
+      &&Math.hypot(best.x-snapOrigin.x,best.y-snapOrigin.y)>excl
+    if (od<sd&&!nearerPoint) best={x:snapOrigin.x,y:snapOrigin.y,type:'origin'}
   }
 
   return best

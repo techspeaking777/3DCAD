@@ -30,9 +30,15 @@ const pocketDepth = s => s.faceHeight ? Math.round(s.faceHeight - 5) : 0
 const QUARTERS = [[25, 25], [-25, 25], [-25, -25], [25, -25]]
 const quarterTops = (...heights) => ({ at: heights.flatMap(h => QUARTERS.map(([x, y]) => [x, y, h])) })
 // Arrow (click: { any }) on the full-height quarter whose neighbour (the one before
-// it, going round) is already cut — so the steps keep going round one way.
-const nextQuarter = { any: QUARTERS.map((q, i) => ({ at: [...q, 100], not: [...QUARTERS[(i + 3) % 4], 100] })) }
+// it, going round) is already cut — so the steps keep going round one way. The
+// spot is 8 mm from the wall they share: the face frame turns with the edge
+// nearest the click, and at a quarter's middle the curved rim is nearer than
+// the wall (14.6 vs 25 mm), which turned the sketch 45° to the quarters.
+const nearWall = (q, prev) => q[0] !== prev[0] ? [Math.sign(q[0]) * 8, q[1]] : [q[0], Math.sign(q[1]) * 8]
+const nextQuarter = { any: QUARTERS.map((q, i) => ({ at: [...nearWall(q, QUARTERS[(i + 3) % 4]), 100], not: [...QUARTERS[(i + 3) % 4], 100] })) }
 // Arrow on the first quarter top that has no pocket yet (a pocketed top is no face there).
+// The pockets are done from the TOP view: from the home view the tall pocketed quarters
+// hide the 60 mm top completely.
 const unpocketed = { any: quarterTops(100, 80, 60, 40).at }
 const toolOr = (t, then) => s => s.tool !== t ? `tool-${t}` : then
 // The clicked quarter's top edges (its 2 walls and the curve), from where its face was clicked.
@@ -43,6 +49,8 @@ const quarterEdges = (s, gone) => {
 }
 // Arrow once that tool is picked: the next edge to copy (gone: the next copy to click / delete).
 const edgeArrow = (t, gone) => s => s.tool === t ? quarterEdges(s, gone) : null
+// A spot inside the clicked quarter's top (Offset's "click INSIDE", once the edge is picked).
+const quarterInside = s => s.facePoint && [Math.sign(s.facePoint[0] || 1) * 15, Math.sign(s.facePoint[1] || 1) * 15, s.facePoint[2]]
 // The middle of the quarter the face was clicked in (Bolt points there).
 const pickedQuarter = s => {
   const [px, py] = s.facePick || [], [cx, cy] = s.faceOrigin || []
@@ -54,9 +62,9 @@ const pickedQuarter = s => {
 const stepCut = (mm, first) => [
   { say: first ? 'Now cut steps into the top. Click CUTOUT.' : 'Next step down. Click CUTOUT.', point: 'ftool-cutout', done: s => s.extrudeTool === 'cutout' },
   // Later cuts: the click picks the quarter (Bolt stands there in the sketch);
-  // its middle is nearer a straight edge than the curve, so the frame lines up
-  // with the quarters.
-  { say: first ? 'Click the glowing TOP of the pot.' : 'Click the middle of the FULL-HEIGHT quarter the arrow points at, right next to the newest step.',
+  // the arrow is next to the newest step's wall, so the frame lines up with the
+  // quarters (see nextQuarter).
+  { say: first ? 'Click the glowing TOP of the pot.' : 'Click the FULL-HEIGHT quarter where the arrow points — close to the newest step\'s wall.',
     point: 'model', glow: first ? { at: [0, 0, 100] } : quarterTops(100), click: first ? [0, 0, 100] : nextQuarter, done: s => s.sketching && s.onFace },
   ...(first ? [
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
@@ -85,7 +93,7 @@ const pocket = first => [
   { sketch: true, say: first
       ? 'Click OFFSET, then an edge. Type 3, press Enter, then click INSIDE the shape — that\'s the wall.'
       : 'OFFSET: click an edge, type 3, Enter, click INSIDE.',
-    point: toolOr('offset', 'model'), click: edgeArrow('offset', true), done: (s, s0) => outline(s0) > 0 && outline(s) >= 2 * outline(s0) },
+    point: toolOr('offset', 'model'), click: s => s.offsetPicked ? quarterInside(s) : edgeArrow('offset', true)(s), done: (s, s0) => outline(s0) > 0 && outline(s) >= 2 * outline(s0) },
   { sketch: true, say: first
       ? 'Click DELETE, then the OUTSIDE edges you copied — keep only the inside shape.'
       : 'DELETE the outside edges.',
@@ -110,6 +118,8 @@ export default {
       point: s => ({ at: s.circleCentre ? [50, 0] : [0, 0] }), done: s => !!circleR(s, 100) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 100 in DEPTH, then press ✓ Apply — or click in the view.', point: depthPoint(100), done: grew },
+    // On a laptop the tall pot's top (where all the work happens) sits under the steps bars.
+    { say: 'The pot is tall! Click FIT so all of it shows.', point: 'fit', done: (s, s0) => s.fitCount > s0.fitCount },
 
     // ── three steps down ──
     ...stepCut(20, true),
@@ -117,20 +127,25 @@ export default {
     ...stepCut(60, false),
 
     // ── a pocket in every quarter, 5 mm floor ──
+    { say: 'Look down on the pot so every quarter shows: click TOP on the view cube.',
+      point: 'cube-top', done: (s, s0) => s.cubeView === 'top' && s.cubeClicks > s0.cubeClicks },
     ...pocket(true),
     ...pocket(false),
     ...pocket(false),
     ...pocket(false),
 
     // ── round the bottom edge ──
+    { say: 'Click ⌂ on the view cube to see the whole pot again.', point: 'cube-home',
+      done: (s, s0) => s.cubeView === 'home' && s.cubeClicks > s0.cubeClicks },
     { say: 'Round off the bottom. Click FILLET.', point: 'ftool-fillet3d', done: s => s.tool === 'fillet3d' },
     { say: 'Hold the RIGHT mouse button and drag UP until you can see the bottom. Click the glowing bottom face — it rounds its edge.', point: 'model', glow: { at: [0, 0, 0] },
-      click: { at: [0, -35, 0], facing: true }, done: s => s.filletPicked >= 1 },
+      // The bottom's middle: seen at a slant it is a thin ellipse, and a spot near the rim lands on the wall.
+      click: { at: [0, 0, 0], facing: true }, done: s => s.filletPicked >= 1 },
     { say: 'Type 2 in RADIUS, then press Enter.', point: s => String(s.filletRadius).trim() !== '2' ? 'field' : 'commit', done: grew },
 
     // ── print it ──
     { say: 'Your pen pot is built! Click EXPORT STL to save it for the 3D printer.', point: 'export-stl', done: s => s.tool === 'exportstl' },
-    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s0.tool === 'exportstl' && s.tool !== 'exportstl' },
+    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s.stlExports > s0.stlExports },
     { say: 'You made a pen pot! Try other step heights, or 6 sections instead of 4.', final: true },
   ],
 }

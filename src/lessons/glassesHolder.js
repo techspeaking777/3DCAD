@@ -53,7 +53,8 @@ export default {
       click: { edges: [[0, -25, 0], [50, 0, 0], [0, 25, 0], [-50, 0, 0]] },   // arrow on the next edge to copy
       done: s => s.closed && outlineCount(s) >= 4 },
     { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
-    { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -25, 0],
+    { sketch: true, say: s => s.offsetPicked ? 'Type 2, press Enter, then click INSIDE the shape, where the arrow is.' : 'Click the outline. Type 2, press Enter, then click INSIDE the shape.',
+      point: 'model', click: s => s.offsetPicked ? [0, 0, 0] : [0, -25, 0],   // inside once picked: Bolt's bubble then stays off it
       done: (s, s0) => outlineCount(s0) > 0 && outlineCount(s) >= 2 * outlineCount(s0) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply — or click in the view.', point: depthPoint(3, true), done: grew },
@@ -81,7 +82,7 @@ export default {
       click: [0, -4, 60], point: 'model', done: s => s.sketching && s.onFace },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: 'Click RECT — a rectangle drawn from one corner.', point: { tbtn: 'RECT' }, done: s => s.lineMode === 'rect' },
-    { sketch: true, say: 'Click the MIDDLE of the post\'s LEFT edge (it snaps there). Type 25, press Tab, type 5, press Enter, then click inside the post.', point: 'model', click: [-12.5, 5, 60],
+    { sketch: true, say: 'Click the MIDDLE of the post\'s LEFT edge (it snaps there). Move the mouse into the post, type 25, press Tab, type 5, press Enter.', point: 'model', click: [-12.5, 5, 60],
       done: s => rect(s, 50, 10) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 10 in DEPTH, then press ✓ Apply — or click in the view.', point: depthPoint(10, false), done: grew },
@@ -119,14 +120,20 @@ export default {
       click: s => s.joinPicked >= 2 ? null : s.joinPicked === 1 ? [0, -7.5, 40] : [0, -20, 0],
       done: s => s.bodies <= 1 },
     { say: 'Round off the rib. Click FILLET.', point: 'ftool-fillet3d', done: s => s.tool === 'fillet3d' },
+    // From the home view the rib's front face is a thin sliver — a click there picks one edge, not the face.
+    { say: 'Look straight at the rib: click FRONT on the view cube.', point: 'cube-front',
+      done: (s, s0) => s.cubeView === 'front' && s.cubeClicks > s0.cubeClicks },
     { say: 'Click the glowing FRONT face of the rib — all its edges light up. Type 2 in RADIUS, then press Enter.',
       glow: s => !s.filletPicked ? { at: [0, -17.5, 20] } : null,
       click: s => !s.filletPicked ? [0, -17.5, 20] : null,
       point: s => !s.filletPicked ? 'model' : String(s.filletRadius).trim() !== '2' ? 'field' : 'commit', done: grew },
 
+    { say: 'Click ⌂ on the view cube to see your whole holder.', point: 'cube-home',
+      done: (s, s0) => s.cubeView === 'home' && s.cubeClicks > s0.cubeClicks },
+
     // ── print it ──
     { say: 'Your glasses holder is built! Click EXPORT STL to save it for the 3D printer.', point: 'export-stl', done: s => s.tool === 'exportstl' },
-    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s0.tool === 'exportstl' && s.tool !== 'exportstl' },
+    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s.stlExports > s0.stlExports },
     { say: 'You made a glasses holder! Print it, or try your own slot and rib sizes.', final: true },
   ],
 }

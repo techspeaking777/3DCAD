@@ -246,29 +246,33 @@ function nextEdgeSpot(a, vp, ls) {
 
 // Runs a lesson: the step moves on when its check passes. `info` = App3D's lesson snapshot.
 function useLesson(lesson, info) {
-  const [idx, setIdx] = useState(0)
-  // Reached with Back / Skip while its check already passes: shown as done, waits for Next
+  // The step belongs to the lesson it was set for: a new lesson starts at its startAt on its
+  // very first render (a stale step from the last lesson must never be checked and moved on).
+  // review = reached with Back while its check already passes: shown as done, waits for Next
   // (else it would jump straight on again). Undoing the work makes it a live step again.
-  const [review, setReview] = useState(false)
+  const [at, setAt] = useState({ l: null, i: 0, review: false })
+  const mine = at.l === lesson
+  const idx = mine ? at.i : (lesson?.startAt || 0), review = mine && at.review
+  const setIdx = (i, rv = false) => setAt({ l: lesson, i, review: rv })
+  const setReview = rv => setAt({ l: lesson, i: idx, review: rv })
   const s0 = useRef(null)
-  useEffect(() => { setIdx(lesson?.startAt || 0); setReview(false); s0.current = null }, [lesson])
+  useEffect(() => { s0.current = null }, [lesson])
   useEffect(() => {
     if (!lesson || !info) return
-    if (import.meta.env.DEV) window.__lessonS = info   // dev: inspect what the step checks read
+    if (import.meta.env.DEV) { window.__lessonS = info; window.__lessonStep = { id: lesson.id, idx, review, say: typeof lesson.steps[idx]?.say === 'function' ? lesson.steps[idx].say(info) : lesson.steps[idx]?.say } }   // dev: inspect what the step checks read
     if (!s0.current) s0.current = info
     const step = lesson.steps[idx]
     const ok = !!step?.done && step.done(info, s0.current)
     if (review) { if (!ok) setReview(false); return }
     // An absolute index (not i => i + 1): a second render before this one lands must not skip a step.
     if (ok) { s0.current = info; setIdx(Math.min(idx + 1, lesson.steps.length - 1)) }
-  }, [lesson, info, idx, review])
+  }, [lesson, info, idx, review])   // eslint-disable-line react-hooks/exhaustive-deps
   const go = d => {
     const i = Math.max(0, Math.min(lesson.steps.length - 1, idx + d))
     const st = lesson.steps[i]
     s0.current = info
     // Only Back shows a done step as done; Next / Skip carry on past steps already done.
-    setReview(d < 0 && !!(info && st?.done && !st.final && st.done(info, info)))
-    setIdx(i)
+    setIdx(i, d < 0 && !!(info && st?.done && !st.final && st.done(info, info)))
   }
   return { idx, review, step: lesson?.steps[idx] || null, back: () => go(-1), skip: () => go(1) }
 }
@@ -364,6 +368,8 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   }, [featureCount])
 
   const walkTimer = useRef(null)
+  const bubbleRef = useRef(null)
+  const bubbleSizeRef = useRef({ w: 0, h: 0 })
   useEffect(() => () => clearTimeout(walkTimer.current), [])
   // Re-measure a few times a second (the camera and the ribbon move).
   useEffect(() => {
@@ -383,8 +389,39 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
       // Pointing UP at a spot: a bubble above him would cover it — below him, else beside him.
       if (p.above && p.pose === 'up') { p.above = false; p.under = p.y + SH + 120 < box.height }
       p.low = !p.above && !p.under && p.y + 130 > box.height   // near the bottom: bubble rises from his feet
+      // A bubble above / below him starts at his left side — slid left so it never runs past the view's right edge (narrow windows).
+      p.bx = Math.round(Math.max(6 - p.x, Math.min(0, box.width - 236 - p.x)))
+      // The bubble must never cover the lesson's orange arrow (Bolt may point at one spot while the
+      // arrow marks another): try his other side, then above, then below him.
+      const arrow = lessonPtRef.current ? viewportRef?.current?.lessonArrowAt?.() : null
+      const bub = bubbleRef.current
+      if (arrow && bub && bub.offsetParent) {
+        // Its natural size (measured while not narrowed — else it would widen and narrow in turn).
+        if (!spotRef.current?.bw) bubbleSizeRef.current = { w: bub.offsetWidth, h: bub.offsetHeight }
+        const { w, h } = bubbleSizeRef.current
+        const rectFor = q => {
+          const left = q.above || q.under ? p.x + p.bx : q.right ? p.x - 10 - w : p.x + SW + 10
+          const top = q.above ? p.y - 8 - h : q.under ? p.y + SH + 8 : q.low ? p.y + SH - h : p.y - 6
+          return { left, top, right: left + w, bottom: top + h }
+        }
+        const covers = r => arrow.x + 16 > r.left && arrow.x - 16 < r.right && arrow.y + 6 > r.top && arrow.y - 50 < r.bottom
+        const fits = r => r.left >= 0 && r.right <= box.width && r.top >= barsBottom && r.bottom <= box.height
+        const now = { right: p.right, above: p.above, under: p.under, low: p.low }
+        if (covers(rectFor(now))) {
+          const side = { right: !p.right, above: false, under: false, low: p.y + 130 > box.height }
+          const pick = [side, { right: p.right, above: true, under: false, low: false }, { right: p.right, above: false, under: true, low: false }]
+            .find(q => { const r = rectFor(q); return fits(r) && !covers(r) })
+          if (pick) Object.assign(p, pick)
+          // Narrow view: no room anywhere — keep the bubble beside him but narrower, its edge short of the arrow.
+          else if (!p.above && !p.under) {
+            const edge = p.right ? Math.min(p.x - 10, arrow.x - 18) : Math.max(p.x + SW + 10, arrow.x + 18)   // the bubble's near edge
+            const bw = p.right ? edge - 6 : box.width - 6 - edge
+            if (bw >= 140) { p.bw = Math.min(230, Math.round(bw)); p.bgap = Math.round(p.right ? p.x - 10 - edge : edge - (p.x + SW + 10)) }
+          }
+        }
+      }
       const old = spotRef.current
-      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && old.under === p.under && old.low === p.low && !!old.flip === !!p.flip) return
+      if (old && Math.abs(old.x - p.x) < 2 && Math.abs(old.y - p.y) < 2 && old.pose === p.pose && old.right === p.right && old.above === p.above && old.under === p.under && old.low === p.low && !!old.flip === !!p.flip && old.bx === p.bx && old.bw === p.bw && old.bgap === p.bgap) return
       if (old && Math.hypot(old.x - p.x, old.y - p.y) > 12) {
         setWalking(true); clearTimeout(walkTimer.current); walkTimer.current = setTimeout(() => setWalking(false), 650)
       }
@@ -421,7 +458,6 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
   const [parked, setParked] = useState(null)
   const stepKey = lesson ? `${lesson.id}:${L.idx}` : `${rib?.op}|${rib?.step}`
   useEffect(() => { setParked(null) }, [stepKey])
-  const bubbleRef = useRef(null)
   const park = setParked
   const startDrag = e => {
     if (e.button !== 0 || e.target.closest('button')) return
@@ -510,7 +546,7 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
               style={{ imageRendering: 'pixelated', display: 'block',
                 animation: yay ? 'boltJump 0.45s steps(2) infinite' : walking ? 'none' : 'boltBob 1.2s steps(2) infinite' }}/>
           </div>
-          {text && !walking && !parkedAt && bubble(spot.above ? { bottom: SH + 8, left: 0 } : spot.under ? { top: SH + 8, left: 0 } : { [spot.low ? 'bottom' : 'top']: spot.low ? 0 : -6, [spot.right ? 'right' : 'left']: SW + 10 })}
+          {text && !walking && !parkedAt && bubble(spot.above ? { bottom: SH + 8, left: spot.bx || 0 } : spot.under ? { top: SH + 8, left: spot.bx || 0 } : { [spot.low ? 'bottom' : 'top']: spot.low ? 0 : -6, [spot.right ? 'right' : 'left']: SW + 10 + (spot.bgap || 0), ...(spot.bw ? { maxWidth: spot.bw } : {}) })}
         </div>
       )}
       {text && parkedAt && bubble({ left: parkedAt.x, top: parkedAt.y })}

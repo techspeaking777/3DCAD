@@ -2214,6 +2214,8 @@ const App3D = forwardRef(function App3D(props, ref) {
       window.location.reload()
     }
   }
+  // Dev: start a lesson at a step over the work on screen (test a lesson's later steps).
+  if (import.meta.env.DEV) window.__startLesson = (id, at = 0) => setLesson({ ...lessonById(id), startAt: at })
   // Model health readout (Ctrl+Shift+H) — a developer view of how each body is
   // built; see the worker's shapeHealthOf. Never saved.
   const [healthOpen,setHealthOpen]=useState(false)
@@ -2378,7 +2380,10 @@ const App3D = forwardRef(function App3D(props, ref) {
   // `edgeKeys`), so Ctrl+Z / Delete free the edge to be picked again — a
   // separate list kept marking undone edges as taken and swallowed the click.
   const includedEdgeKeys = new Set([...lines, ...circles, ...arcs, ...splines].flatMap(e => e.edgeKeys || []))
-  const includeEdgeBusyRef = useRef(false)                         // an edgeChain lookup is in flight — ignore clicks
+  // Clicks made while an edgeChain lookup is still running wait their turn (they
+  // used to be dropped silently — quick clicks round an outline lost an edge).
+  const includeEdgeQueueRef = useRef(Promise.resolve())
+  const includeEdgePendingRef = useRef(new Set())                  // edge keys clicked, not added yet
   // How the next included edge is drawn: false = firm (part of the new profile),
   // true = construction (reference/snapping only, ignored when the profile is
   // built). Kept across picks and tool re-entries, so a run of reference edges
@@ -2616,8 +2621,10 @@ const App3D = forwardRef(function App3D(props, ref) {
     return viewport3dRef.current?.screenToWorld(clientX, clientY) ?? {x:0,y:0}
   }
 
+  const [fitCount, setFitCount] = useState(0)   // FIT / F presses (a lesson step checks it)
   function zoomToFit(){
     viewport3dRef.current?.zoomToFit()
+    setFitCount(c => c + 1)
   }
   // Frame the sketch being drawn — its own lines, circles, arcs and splines.
   // (zoomToFit measures the 3D scene, which doesn't hold the sketch lines, so
@@ -2643,6 +2650,24 @@ const App3D = forwardRef(function App3D(props, ref) {
   const { commit, undo, redo, canUndo, canRedo } = useHistory()
   const snapshot = () => ({ lines, circles, arcs, splines, dims })
   const restore = (snap) => { setLines(snap.lines); setCircles(snap.circles); setArcs(snap.arcs); setSplines(snap.splines||[]); setDims(snap.dims||[]) }
+  // Ctrl+Z / Ctrl+Y while a line chain is going: the chain steps back to the
+  // undone segment's start (or on to a redone one's end) — it used to carry on
+  // from the end of a line that was no longer there.
+  const restoreSketch = (snap) => {
+    const sp = startPoint, before = linesRef.current
+    restore(snap)
+    if (tool !== 'line' || !sp) return
+    const at = (x, y) => Math.hypot(x - sp.x, y - sp.y) < 1e-6
+    const key = l => `${l.x1},${l.y1},${l.x2},${l.y2}`
+    const was = new Set(before.map(key)), now = new Set((snap.lines || []).map(key))
+    const gone = before.find(l => !now.has(key(l)) && at(l.x2, l.y2))
+    const back = (snap.lines || []).find(l => !was.has(key(l)) && at(l.x1, l.y1))
+    const next = gone ? { x: gone.x1, y: gone.y1 } : back ? { x: back.x2, y: back.y2 } : null
+    if (!next) return
+    setStartPoint(next)
+    setDimInput('');setDimLocked(false);setAngleInput('');setAngleLocked(false);setFocusField('dim')
+    setTrackedPts([{ ...next, sticky: true }]); trackedPtsRef.current = [{ ...next, sticky: true }]
+  }
 
   // Every sketch line / circle / arc has a stable id, so a dimension can point
   // at it (Session 5). Older sketches get theirs here; a piece split off that
@@ -3130,7 +3155,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (tool === 'center') {
       const color = colorOf('center')
       return {
-        op: 'CENTRE', color,
+        op: 'TO ORIGIN', color,
         hint: centerSel.length === 0 ? 'Click or drag over the shape to centre on the origin.'
           : `${centerSel.length} picked — click more, or press Centre on origin (Tab).`,
         action: [{ label: '✓ Centre on origin', enabled: centerSel.length > 0, title: 'Moves the picked lines so their middle sits on the origin (Tab)', onClick: commitCenter }],
@@ -3244,12 +3269,17 @@ const App3D = forwardRef(function App3D(props, ref) {
         <div style={field(color)} title={title}>
           {label((locked ? '🔒 ' : '') + name, locked)}
           <input ref={ref} autoFocus={autoFocus} value={value}
+            onFocus={() => { if (ref === lineLenRef) setFocusField('dim'); else if (ref === lineAngRef) setFocusField('angle') }}
+            onBlur={() => { if (ref === lineLenRef || ref === lineAngRef) setFocusField('dim') }}   // typing on the page after a box starts at LENGTH
             onChange={e => { if (re.test(e.target.value)) onChange(e.target.value) }}
             onKeyDown={e => {
               if (e.key === 'Tab' && ref) {
                 const other = ref === lineLenRef ? lineAngRef.current : ref === lineAngRef ? lineLenRef.current
                   : ref === rectWRef ? rectHRef.current : ref === rectHRef ? rectWRef.current : null
-                if (other) setTimeout(() => { other.focus(); other.select() }, 0)
+                // at once: a delayed select ate keys typed straight after Tab. Stop it
+                // reaching the page's Tab (that flipped focusField too, so page typing
+                // for the next segment went into the wrong number).
+                if (other) { e.preventDefault(); e.stopPropagation(); other.focus(); other.select(); if (ref === lineLenRef || ref === lineAngRef) setFocusField(ref === lineLenRef ? 'angle' : 'dim'); return }
               }
               keepKeys(e, () => { onEnter?.(); e.target.blur() })
             }}
@@ -6268,8 +6298,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   function handleIncludeEdgeClick(e) {
     if (tool !== 'includeedge' || !includeEdgeHover) return false
     const hit = includeEdgeHover
-    const already = includedEdgeKeys.has(`${hit.solidId}:${hit.edgeId}`)
-    if (already || includeEdgeBusyRef.current) return true
+    const key = `${hit.solidId}:${hit.edgeId}`
+    if (includedEdgeKeys.has(key) || includeEdgePendingRef.current.has(key)) return true
     // A curved edge (spline/ellipse) brings the curved edges that flow
     // smoothly into it along, as ONE piece built from the true curve (see
     // edgeToSketchGeometry's chainMm). Lines and circles are unchanged.
@@ -6278,22 +6308,25 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (!pp?.length) return true
     const m = Math.floor(pp.length / 12) * 6   // start of the middle segment (mesh units = mm × 2)
     const point = [pp[m] / 2, pp[m+1] / 2, pp[m+2] / 2]
-    includeEdgeBusyRef.current = true
-    cadEngine.edgeChain({ solidId: hit.solidId, edgeId: hit.edgeId, point })
-      .then(r => r?.chain, () => null)
+    const plane = activePlaneRef.current, opts = { construction: includeEdgeConstruction, tag: planeTag() }
+    includeEdgePendingRef.current.add(key)
+    includeEdgeQueueRef.current = includeEdgeQueueRef.current
+      .then(() => cadEngine.edgeChain({ solidId: hit.solidId, edgeId: hit.edgeId, point }).then(r => r?.chain, () => null))
       .then(chain => {
+        if (activePlaneRef.current !== plane) return   // the sketch was closed meanwhile
         const geo = edgeToSketchGeometry(hit.solidId, hit.edgeId, chain?.points)
         const ids = chain?.edgeIds?.length ? chain.edgeIds : [hit.edgeId]
-        addIncludedEdgeGeometry(geo, hit.solidId, ids.includes(hit.edgeId) ? ids : [hit.edgeId, ...ids])
+        addIncludedEdgeGeometry(geo, hit.solidId, ids.includes(hit.edgeId) ? ids : [hit.edgeId, ...ids], opts)
       })
-      .finally(() => { includeEdgeBusyRef.current = false })
+      .catch(err => console.warn('Include Edge failed:', err))
+      .finally(() => includeEdgePendingRef.current.delete(key))
     return true
   }
 
-  function addIncludedEdgeGeometry(geo, solidId, edgeIds) {
+  function addIncludedEdgeGeometry(geo, solidId, edgeIds, { construction = includeEdgeConstruction, tag = planeTag() } = {}) {
     if (!geo || (!geo.lines.length && !geo.circles.length && !geo.arcs.length && !geo.splines.length)) return
-    const tag = planeTag()
-    commit(snapshot())
+    // From the refs, not this render's state: a queued click lands after earlier ones changed the sketch.
+    commit({ lines: linesRef.current, circles: circlesRef.current, arcs: arcsRef.current, splines: splinesRef.current, dims })
     // Firm (the default): style is left unset so it looks like hand-drawn
     // geometry, and includedEdge:true lets detectProfiles treat it as a real
     // boundary segment (see its own comment) and deprioritize it as a
@@ -6302,7 +6335,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     // flag, because that flag is exactly what makes detectProfiles count a
     // construction line as a boundary anyway; without it the edge is pure
     // reference (dashed, snappable, ignored when the solid is built).
-    const mark = { ...(includeEdgeConstruction ? { style:'construction' } : { includedEdge:true }), edgeKeys: edgeIds.map(id => `${solidId}:${id}`) }
+    const mark = { ...(construction ? { style:'construction' } : { includedEdge:true }), edgeKeys: edgeIds.map(id => `${solidId}:${id}`) }
     if (geo.lines.length)   setLines  (prev => [...prev, ...geo.lines  .map(s => ({ ...s, ...mark, ...tag }))])
     if (geo.circles.length) setCircles(prev => [...prev, ...geo.circles.map(s => ({ ...s, ...mark, ...tag }))])
     if (geo.arcs.length)    setArcs   (prev => [...prev, ...geo.arcs   .map(s => ({ ...s, ...mark, ...tag }))])
@@ -14152,6 +14185,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   // whoever doesn't care to pick.
   const [exportSTLSel, setExportSTLSel] = useState([])   // [solidId, ...] accumulated picks
   const [exportSTLBusy, setExportSTLBusy] = useState(false)
+  const [stlExports, setStlExports] = useState(0)   // ✓ Export presses (a lesson's export step checks it; Esc doesn't count)
 
   function activateExportSTLTool() {
     resetSelection()
@@ -14209,6 +14243,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       return
     }
     setExportSTLBusy(true)
+    setStlExports(c => c + 1)
     try {
       // Smoothed bodies (Smooth — see that section) export the mesh on screen:
       // the B-rep in the worker is the sharp body underneath. They go into the
@@ -15638,13 +15673,13 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
     if (e.ctrlKey&&e.key==='z'){
       e.preventDefault()
-      if (sketchMode) undo(snapshot(),restore)
+      if (sketchMode) undo(snapshot(),restoreSketch)
       else if (!feat3dBusy) feat3d.undo(features,restore3D)
       return
     }
     if (e.ctrlKey&&e.key==='y'){
       e.preventDefault()
-      if (sketchMode) redo(snapshot(),restore)
+      if (sketchMode) redo(snapshot(),restoreSketch)
       else if (!feat3dBusy) feat3d.redo(features,restore3D)
       return
     }
@@ -16231,7 +16266,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     ['rotatecopy', IconRotateCopy, 'Rotate / Copy',  '#00BCD4'],
     ['resize',     IconResize,     'Resize / Scale', '#E91E63'],
     ['mirror',     IconMirror,     'Mirror',         '#8E65F3'],
-    ['center',     IconCenter,     'Centre',         '#9CCC65'],
+    ['center',     IconCenter,     'To Origin — move the picked shape so its middle sits on the origin', '#9CCC65'],
   ]
 
   const btnBase={border:'none',borderRadius:5,cursor:'pointer',padding:4,display:'flex',alignItems:'center',justifyContent:'center',width:68,height:68,transition:'background 0.1s'}
@@ -16640,7 +16675,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                 <button key={t} data-help={`tool-${t}`}
                   onClick={()=>pickSketchTool(t)}
                   title={title}
-                  style={{...btnBase,background:tool===t?activeColor+'33':'transparent',
+                  style={{...btnBase,width:62,background:tool===t?activeColor+'33':'transparent',
                     outline:tool===t?`2px solid ${activeColor}`:'none',outlineOffset:'-2px'}}>
                   <Icon active={tool===t}/>
                 </button>
@@ -16656,7 +16691,7 @@ const App3D = forwardRef(function App3D(props, ref) {
                   <button data-help={`tool-${t}`}
                     onClick={()=>pickSketchTool(t)}
                     title={title}
-                    style={{...btnBase,background:tool===t?activeColor+'33':'transparent',
+                    style={{...btnBase,width:62,background:tool===t?activeColor+'33':'transparent',
                       outline:tool===t?`2px solid ${activeColor}`:'none',outlineOffset:'-2px'}}>
                     <Icon active={tool===t}/>
                   </button>
@@ -16670,7 +16705,7 @@ const App3D = forwardRef(function App3D(props, ref) {
               {/* The TOP/FRONT/SIDE/ISO preset buttons that used to sit here were
                   removed: the ViewCube (with its Home button and edge arrows)
                   covers every one of those views. */}
-              <button key="fit" title="Zoom to fit (F)" onClick={zoomToFit}
+              <button key="fit" data-help="fit" title="Zoom to fit (F)" onClick={zoomToFit}
                 style={{...btnBase,background:'transparent',
                   outline:'1px solid #2a2a4a',outlineOffset:'-2px',
                   flexDirection:'column',gap:2,width:'auto',padding:'0 8px',height:52}}>
@@ -16847,6 +16882,8 @@ const App3D = forwardRef(function App3D(props, ref) {
                 filletPicked: fillet3dSel.length, filletRadius: fillet3dRadiusInput,
                 // Sketch Fillet's picked lines, and a line chain still being drawn.
                 filletPicked2d: filletSel.length, drawing: !!startPoint, circleCentre: !!circleCenter, perp: pKeyDown,
+                offsetPicked: !!offsetEntity,   // Offset: the line/outline to copy is picked
+                stlExports, fitCount,
                 // Move/Copy: a body picked, Move or Copy, Snap Move step (0 off, 1 from-point, 2 to-point).
                 movePicked: moveCopy3dSel != null, moveMode: moveCopy3dMode, snapStep: moveCopy3dSnapStep,
                 // Sketch Mirror: lines picked, Done selecting pressed, mirror line's first point clicked.
@@ -17602,11 +17639,11 @@ const App3D = forwardRef(function App3D(props, ref) {
               to the 3D top toolbar's View row (see zoomToFit, now solids-aware). */}
           {sketchMode && (
             <>
-              <button onClick={()=>undo(snapshot(),restore)} title="Undo (Ctrl+Z)" disabled={!canUndo}
+              <button onClick={()=>undo(snapshot(),restoreSketch)} title="Undo (Ctrl+Z)" disabled={!canUndo}
                 style={{...btnBase,opacity:canUndo?1:0.3,background:'transparent',border:'none',cursor:canUndo?'pointer':'default'}}>
                 <IconUndo active={canUndo}/>
               </button>
-              <button onClick={()=>redo(snapshot(),restore)} title="Redo (Ctrl+Y)" disabled={!canRedo}
+              <button onClick={()=>redo(snapshot(),restoreSketch)} title="Redo (Ctrl+Y)" disabled={!canRedo}
                 style={{...btnBase,opacity:canRedo?1:0.3,background:'transparent',border:'none',cursor:canRedo?'pointer':'default'}}>
                 <IconRedo active={canRedo}/>
               </button>

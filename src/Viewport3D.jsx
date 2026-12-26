@@ -140,6 +140,28 @@ const ISO_VIEW = {
 // view just reused it unchanged).
 const SKETCH_FRUST_H = 267
 
+// A face sketch opens framing its face (at the fixed size above a 100 mm face
+// was a small patch on a laptop screen). Measured from the face's outline
+// (refSegments/refCircles/refArcs, sketch units); null = no outline (work and
+// offset planes) → the fixed size. The Drawing tool steps bar isn't up yet
+// when this runs, so its height is assumed.
+function faceFit(facePlane, aspect, canvas) {
+  let x0=Infinity,y0=Infinity,x1=-Infinity,y1=-Infinity
+  const add=(x,y)=>{ if(!Number.isFinite(x)||!Number.isFinite(y))return; if(x<x0)x0=x; if(x>x1)x1=x; if(y<y0)y0=y; if(y>y1)y1=y }
+  for (const l of facePlane.refSegments||[]) { add(l.x1,l.y1); add(l.x2,l.y2) }
+  for (const c of facePlane.refCircles||[]) { add(c.cx-c.r,c.cy-c.r); add(c.cx+c.r,c.cy+c.r) }
+  for (const a of facePlane.refArcs||[]) {
+    const span=(((a.endAngle-a.startAngle)%(2*Math.PI))+2*Math.PI)%(2*Math.PI)||2*Math.PI
+    for (let i=0;i<=16;i++){ const t=a.startAngle+span*i/16; add(a.cx+Math.cos(t)*a.r,a.cy+Math.sin(t)*a.r) }
+  }
+  if (!(x1>x0||y1>y0)) return null
+  const cs=getComputedStyle(canvas), hPx=canvas.clientHeight||1
+  const top=(parseFloat(cs.getPropertyValue('--ribbon-h'))||0)+Math.max(parseFloat(cs.getPropertyValue('--tool-ribbon-h'))||0,56)
+  const visible=Math.max(0.3,1-(top+20)/hPx)
+  const frustH=Math.min(SKETCH_FRUST_H*4,Math.max(30,Math.max((x1-x0)/(2*aspect),(y1-y0)/(2*visible))*1.3))
+  return { frustH, centre: facePlane.sketchToWorld((x0+x1)/2,(y0+y1)/2), upShift: (top-20)/hPx*frustH }
+}
+
 const TWEEN_MS = 420   // animation duration in milliseconds
 
 // ── Catmull-Rom ───────────────────────────────────────────────────────────────
@@ -752,25 +774,45 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
     }
 
     // The bouncing arrow over the spot to click; steps aside once the cursor is on the spot.
-    // { any: [entry…] } = the first entry on a real face; entry = [x,y,z] or { at, not } (skipped while `not` is a face).
-    const arrowPick = { key: '', pt: null, normal: null }
-    const resolveLessonArrow = spec => {
+    // { any: [entry…] } = the first entry on a real face that the camera can see (else the
+    // first on a face); entry = [x,y,z] or { at, not } (skipped while `not` is a face).
+    const arrowPick = { key: '', camKey: '', cands: null, pt: null, normal: null }
+    const arrowRay = new THREE.Raycaster()
+    const seenFromCamera = (pt, cam) => {
+      const meshes = []
+      for (const g of stateRef.current.solidsGroup.children) if (g.visible) g.traverse(m => { if (m.isMesh && !m.userData?.isSolidEdge) meshes.push(m) })
+      const ndc = pt.clone().project(cam)
+      arrowRay.setFromCamera(new THREE.Vector2(ndc.x, ndc.y), cam)
+      const hit = arrowRay.intersectObjects(meshes, false)[0]
+      return !hit || hit.point.distanceTo(pt) < 1.5 * LGLOW
+    }
+    const resolveLessonArrow = (spec, cam) => {
       const st = stateRef.current
       const bodies = st.solidsGroup.children.map(g => g.uuid + (g.visible ? '' : 'h') + g.children.map(ch => ch.geometry?.uuid || '').join('')).join('|')
       const key = JSON.stringify(spec) + bodies
-      if (key === arrowPick.key) return arrowPick
-      arrowPick.key = key; arrowPick.pt = null; arrowPick.normal = null
       const v = a => new THREE.Vector3(...a).multiplyScalar(LGLOW)
       if (spec.any) {
-        for (const e of spec.any) {
-          const at = Array.isArray(e) ? e : e.at
-          const f = lessonFaceAt(v(at))
-          if (f && !(e.not && lessonFaceAt(v(e.not)))) { arrowPick.pt = v(at); arrowPick.normal = f.normal; break }
+        if (key !== arrowPick.key) {
+          arrowPick.key = key; arrowPick.camKey = ''
+          arrowPick.cands = []
+          for (const e of spec.any) {
+            const at = Array.isArray(e) ? e : e.at
+            const f = lessonFaceAt(v(at))
+            if (f && !(e.not && lessonFaceAt(v(e.not)))) arrowPick.cands.push({ pt: v(at), normal: f.normal })
+          }
         }
-      } else {
-        arrowPick.pt = v(spec.at)
-        if (spec.facing) arrowPick.normal = lessonFaceAt(arrowPick.pt)?.normal || null
+        const camKey = cam.matrixWorld.elements.map(x => x.toFixed(2)).join() + cam.zoom
+        if (camKey !== arrowPick.camKey) {
+          arrowPick.camKey = camKey
+          const c = arrowPick.cands.find(c => seenFromCamera(c.pt, cam)) || arrowPick.cands[0]
+          arrowPick.pt = c?.pt || null; arrowPick.normal = c?.normal || null
+        }
+        return arrowPick
       }
+      if (key === arrowPick.key) return arrowPick
+      arrowPick.key = key
+      arrowPick.pt = v(spec.at)
+      arrowPick.normal = spec.facing ? lessonFaceAt(arrowPick.pt)?.normal || null : null
       return arrowPick
     }
     // Dev: a lesson spot (world mm) → page px, for driving lessons in tests.
@@ -786,7 +828,7 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       let p = null
       if (spec?.screen) p = spec.screen()
       else if ((spec?.at || spec?.any) && cam && stateRef.current?.solidsGroup) {
-        const { pt, normal } = resolveLessonArrow(spec)
+        const { pt, normal } = resolveLessonArrow(spec, cam)
         // `facing`: only while that face turns towards the camera (e.g. a bottom face after orbiting).
         const away = spec.facing && normal && (cam.isOrthographicCamera
           ? normal.dot(cam.getWorldDirection(new THREE.Vector3())) > 0
@@ -1702,11 +1744,16 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       if (geomGroup.visible) geomGroup.traverseVisible(measure)
       if (solidsGroup?.visible) solidsGroup.traverseVisible(measure)
       if (!nZ) return
-      // Centre of the on-screen extent, back in world space at the model's depth.
-      const centre=new THREE.Vector3((minX+maxX)/2,(minY+maxY)/2,sumZ/nZ).applyMatrix4(camera.matrixWorld)
+      // The steps bars cover the top of the view: fit into the part below them
+      // (a tall model's top — where students click next — sat under the bars).
+      const cs=getComputedStyle(s.renderer.domElement)
+      const insetTopPx=(parseFloat(cs.getPropertyValue('--ribbon-h'))||0)+(parseFloat(cs.getPropertyValue('--tool-ribbon-h'))||0)
+      const visible=Math.max(0.3,1-insetTopPx/(s.renderer.domElement.clientHeight||1))
       const W=Math.max(maxX-minX,1e-3), H=Math.max(maxY-minY,1e-3)
       const aspect=camera.right/camera.top
-      const frustHNew=Math.max(W/(2*aspect),H/2)*1.3
+      const frustHNew=Math.max(W/(2*aspect),H/(2*visible))*1.3
+      // Centre of the on-screen extent (raised by the bars' share), back in world space at the model's depth.
+      const centre=new THREE.Vector3((minX+maxX)/2,(minY+maxY)/2+(1-visible)*frustHNew,sumZ/nZ).applyMatrix4(camera.matrixWorld)
       camera.left=-frustHNew*aspect; camera.right=frustHNew*aspect
       camera.top=frustHNew; camera.bottom=-frustHNew
       camera.zoom=1
@@ -2745,6 +2792,7 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       setPlaneHover(s.workPlanes, null)
 
       if (resetZoom) {
+        s.savedFrust = { top: camera.top, zoom: camera.zoom }   // restoreSavedView puts the 3D zoom back
         const aspect = camera.right / camera.top
         camera.left=-SKETCH_FRUST_H*aspect; camera.right=SKETCH_FRUST_H*aspect
         camera.top=SKETCH_FRUST_H; camera.bottom=-SKETCH_FRUST_H
@@ -2782,20 +2830,32 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       controls.enabled = false
       clearFaceHover()
 
+      let toPos = view.position, toTgt = view.target
       if (resetZoom) {
+        s.savedFrust = { top: camera.top, zoom: camera.zoom }   // restoreSavedView puts the 3D zoom back
+
         const aspect = camera.right / camera.top
-        camera.left=-SKETCH_FRUST_H*aspect; camera.right=SKETCH_FRUST_H*aspect
-        camera.top=SKETCH_FRUST_H; camera.bottom=-SKETCH_FRUST_H
+        const fit = faceFit(facePlane, aspect, s.renderer.domElement)
+        const fh = fit?.frustH ?? SKETCH_FRUST_H
+        camera.left=-fh*aspect; camera.right=fh*aspect
+        camera.top=fh; camera.bottom=-fh
         camera.zoom = 1
         camera.updateProjectionMatrix()
+        if (fit) {
+          // Centre on the face (raised so it sits below the steps bars), kept in the face's plane.
+          const shift = fit.centre.clone().sub(view.target).addScaledVector(view.up.clone().normalize(), fit.upShift)
+          const n = facePlane.normal.clone().normalize()
+          shift.addScaledVector(n, -shift.dot(n))
+          toPos = view.position.clone().add(shift); toTgt = view.target.clone().add(shift)
+        }
       }
 
       tween.fromPos.copy(camera.position)
       tween.fromUp .copy(camera.up)
       tween.fromTgt.copy(controls.target)
-      tween.toPos  .copy(view.position)
+      tween.toPos  .copy(toPos)
       tween.toUp   .copy(view.up)
-      tween.toTgt  .copy(view.target)
+      tween.toTgt  .copy(toTgt)
       tween.startMs = performance.now()
       tween.active  = true
 
@@ -2911,6 +2971,15 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       const toPos = s.savedPos ?? ISO_VIEW.position
       const toUp  = s.savedUp  ?? ISO_VIEW.up
       const toTgt = s.savedTgt ?? ISO_VIEW.target
+
+      // Back to the zoom from before the face sketch (it frames the face, which
+      // can be far closer than the model view).
+      if (s.savedFrust) {
+        const aspect = camera.right / camera.top, { top, zoom } = s.savedFrust
+        camera.left=-top*aspect; camera.right=top*aspect; camera.top=top; camera.bottom=-top
+        camera.zoom = zoom; camera.updateProjectionMatrix()
+        s.savedFrust = null
+      }
 
       controls.enabled = false
 

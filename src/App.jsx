@@ -403,6 +403,24 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   const { commit, undo, redo, canUndo, canRedo } = useHistory()
   const snapshot = () => ({ lines, circles, arcs, splines, dims })
   const restore = (snap) => { setLines(snap.lines); setCircles(snap.circles); setArcs(snap.arcs); setSplines(snap.splines||[]); setDims(snap.dims||[]) }
+  // Ctrl+Z / Ctrl+Y while a line chain is going: the chain steps back to the
+  // undone segment's start (or on to a redone one's end) — it used to carry on
+  // from the end of a line that was no longer there. (Same as App3D.)
+  const restoreSketch = (snap) => {
+    const sp = startPoint, before = linesRef.current
+    restore(snap)
+    if (tool !== 'line' || !sp) return
+    const at = (x, y) => Math.hypot(x - sp.x, y - sp.y) < 1e-6
+    const key = l => `${l.x1},${l.y1},${l.x2},${l.y2}`
+    const was = new Set(before.map(key)), now = new Set((snap.lines || []).map(key))
+    const gone = before.find(l => !now.has(key(l)) && at(l.x2, l.y2))
+    const back = (snap.lines || []).find(l => !was.has(key(l)) && at(l.x1, l.y1))
+    const next = gone ? { x: gone.x1, y: gone.y1 } : back ? { x: back.x2, y: back.y2 } : null
+    if (!next) return
+    setStartPoint(next)
+    setDimInput('');setDimLocked(false);setAngleInput('');setAngleLocked(false);setFocusField('dim')
+    setTrackedPts([{ ...next, sticky: true }]); trackedPtsRef.current = [{ ...next, sticky: true }]
+  }
 
   const trackedPtsRef=useRef([])
   const splinePointsRef=useRef([])
@@ -3274,8 +3292,8 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
       }
       else {setDrawStyle(p=>p==='construction'?null:'construction');return}
       }
-    if (e.ctrlKey&&e.key==='z'){e.preventDefault();undo(snapshot(),restore);return}
-    if (e.ctrlKey&&e.key==='y'){e.preventDefault();redo(snapshot(),restore);return}
+    if (e.ctrlKey&&e.key==='z'){e.preventDefault();undo(snapshot(),restoreSketch);return}
+    if (e.ctrlKey&&e.key==='y'){e.preventDefault();redo(snapshot(),restoreSketch);return}
     if (e.ctrlKey&&e.key==='s'){e.preventDefault();handleSave();return}
     if ((e.key==='f'||e.key==='F')&&!e.ctrlKey){zoomToFit();return}
 
@@ -4197,12 +4215,17 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
         <div style={field(color)} title={title}>
           {label((locked ? '🔒 ' : '') + name, locked)}
           <input ref={ref} autoFocus={autoFocus} value={value}
+            onFocus={() => { if (ref === lineLenRef) setFocusField('dim'); else if (ref === lineAngRef) setFocusField('angle') }}
+            onBlur={() => { if (ref === lineLenRef || ref === lineAngRef) setFocusField('dim') }}   // typing on the page after a box starts at LENGTH
             onChange={e => { if (re.test(e.target.value)) onChange(e.target.value) }}
             onKeyDown={e => {
               if (e.key === 'Tab' && ref) {
                 const other = ref === lineLenRef ? lineAngRef.current : ref === lineAngRef ? lineLenRef.current
                   : ref === rectWRef ? rectHRef.current : ref === rectHRef ? rectWRef.current : null
-                if (other) setTimeout(() => { other.focus(); other.select() }, 0)
+                // at once: a delayed select ate keys typed straight after Tab. Stop it
+                // reaching the page's Tab (that flipped focusField too, so page typing
+                // for the next segment went into the wrong number).
+                if (other) { e.preventDefault(); e.stopPropagation(); other.focus(); other.select(); if (ref === lineLenRef || ref === lineAngRef) setFocusField(ref === lineLenRef ? 'angle' : 'dim'); return }
               }
               keepKeys(e, () => { onEnter?.(); e.target.blur() })
             }}
@@ -4645,11 +4668,11 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
           </div>
         </div>
         <div style={{height:52,background:'#16162a',display:'flex',alignItems:'center',padding:'0 8px',gap:4,flexShrink:0,borderTop:'2px solid #2a2a4a'}}>
-          <button onClick={()=>undo(snapshot(),restore)} title="Undo (Ctrl+Z)" disabled={!canUndo}
+          <button onClick={()=>undo(snapshot(),restoreSketch)} title="Undo (Ctrl+Z)" disabled={!canUndo}
             style={{...btnBase,opacity:canUndo?1:0.3,background:'transparent',border:'none',cursor:canUndo?'pointer':'default'}}>
             <IconUndo active={canUndo}/>
           </button>
-          <button onClick={()=>redo(snapshot(),restore)} title="Redo (Ctrl+Y)" disabled={!canRedo}
+          <button onClick={()=>redo(snapshot(),restoreSketch)} title="Redo (Ctrl+Y)" disabled={!canRedo}
             style={{...btnBase,opacity:canRedo?1:0.3,background:'transparent',border:'none',cursor:canRedo?'pointer':'default'}}>
             <IconRedo active={canRedo}/>
           </button>

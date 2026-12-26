@@ -70,7 +70,8 @@ export default {
       click: { edges: [[0, -10, 3], [35, 0, 3], [0, 10, 3], [-45, 0, 3]] },   // arrow on the next edge to copy
       done: s => s.closed && outlineCount(s) >= 4 },
     { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
-    { sketch: true, say: 'Click the outline. Type 2, press Enter, then click INSIDE the shape.', point: 'model', click: [0, -10, 3],
+    { sketch: true, say: s => s.offsetPicked ? 'Type 2, press Enter, then click INSIDE the shape, where the arrow is.' : 'Click the outline. Type 2, press Enter, then click INSIDE the shape.',
+      point: 'model', click: s => s.offsetPicked ? [0, 0, 3] : [0, -10, 3],   // inside once picked: Bolt's bubble then stays off it
       done: (s, s0) => outlineCount(s0) > 0 && outlineCount(s) >= 2 * outlineCount(s0) },
     { sketch: true, say: 'Press ✓ Finish sketch.', point: 'commit', done: s => s.extrudeStep === 3 },
     { say: 'Type 3 in DEPTH, click Join to body, then press ✓ Apply — or click in the view.', point: depthPoint(3, true), done: grew },
@@ -98,7 +99,7 @@ export default {
 
     // ── print it ──
     { say: 'Your key tag is built! Click EXPORT STL to save it for the 3D printer.', point: 'export-stl', done: s => s.tool === 'exportstl' },
-    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s0.tool === 'exportstl' && s.tool !== 'exportstl' },
+    { say: 'Press ✓ Export.', point: 'commit', done: (s, s0) => s.stlExports > s0.stlExports },
     { say: 'You made a key tag! Print it, or change the sizes and make another.', final: true },
   ],
 }

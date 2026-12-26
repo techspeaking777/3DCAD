@@ -78,7 +78,8 @@ export default {
 
     // ── give it thickness ──
     { sketch: true, say: 'Click OFFSET.', point: 'tool-offset', done: s => s.tool === 'offset' },
-    { sketch: true, say: 'Click the back leg. Type 5, press Enter, then click INSIDE the stand (under the legs).', point: 'model', click: [100, 34.6, 74.4],
+    { sketch: true, say: s => s.offsetPicked ? 'Type 5, press Enter, then click INSIDE the stand, where the arrow is.' : 'Click the back leg. Type 5, press Enter, then click INSIDE the stand (under the legs).',
+      point: 'model', click: s => s.offsetPicked ? [100, 12, 62] : [100, 34.6, 74.4],
       done: (s, s0) => outline(s) >= outline(s0) + 4 },
     { sketch: true, say: 'Click the LINE tool.', point: 'tool-line', done: s => s.tool === 'line' },
     { sketch: true, say: s => s.drawing ? 'Type 5, Tab, 90, Enter, then click where the arrow is. Right-click to stop.' : 'Close the front end: click the LEFT end of the base\'s top edge.',

@@ -77,10 +77,55 @@ function fuseTolerantUntimed(a, b) {
     throw err
   }
 }
-function unifiedCopy(s) {
+function unifiedCopy(s, faces = true) {
   const oc = getOC()
-  const u = new oc.ShapeUpgrade_UnifySameDomain_2(s.wrapped, true, true, false)
+  const u = new oc.ShapeUpgrade_UnifySameDomain_2(s.wrapped, true, faces, false)
   try { u.Build(); return cast(u.Shape()) } finally { u.delete() }
+}
+
+// Join = fuse the members, then one more tidy-up over the FINAL shape: a seam
+// between member 1 and member 10 only lines up once every fuse between them
+// has run, so no per-fuse SimplifyResult catches it (left alone it shows as
+// duplicate lines in DXF / drawings / Include Edge). The tidy-up can throw
+// where the fuse's own simplify did (revolve cut on a loft): keep the untidied
+// body then. `safe` = no face merging anywhere (the stuck-join fallback).
+const NOT_TOUCHING_MSG = 'The selected bodies don’t touch or overlap — move them so they intersect or share a face before joining.'
+function fuseJoinMembers(shapes, safe) {
+  const safeFuse = (a, b) => { try { return fuseOnce(a, b, 0, false) } catch { return fuseOnce(a, b, FUSE_FUZZY_TOL, false) } }
+  let shape = shapes.reduce((a, b) => safe ? safeFuse(a, b) : fuseTolerant(a, b))
+  // A fuse can come back as a Compound holding several solids — the members
+  // never touched (even within FUSE_FUZZY_TOL) and were only bundled.
+  if ([...shape._iterTopo('solid')].length > 1) throw new Error(NOT_TOUCHING_MSG)
+  try { shape = unifiedCopy(shape, !safe) } catch { diag('join unify skipped') }
+  return shape
+}
+
+// OCC's face merging can loop for good (a band sitting exactly on a round face
+// — Tape dispenser) and WASM can't be stopped from inside this worker. So the
+// join runs in a second engine copy with a time limit (cadEngine
+// _runHelperJob): over the limit → that copy is stopped and the join is redone
+// there with no face merging; stuck again → an error. No helper → run it here.
+const JOIN_TIME_LIMIT_MS = 20000
+const helperWaits = new Map()
+let helperJobCount = 0
+function askHelper(job) {
+  return new Promise(resolve => {
+    const jobId = ++helperJobCount
+    helperWaits.set(jobId, resolve)
+    self.postMessage({ type:'helperJob', jobId, job })
+  })
+}
+async function fuseJoinTimed(shapes) {
+  const data = shapes.map(s => s.serialize())
+  for (const safe of [false, true]) {
+    const r = await askHelper({ type:'joinFuse', params:{ shapes:data, safe }, limitMs: safe ? JOIN_TIME_LIMIT_MS / 2 : JOIN_TIME_LIMIT_MS })
+    if (r.unavailable) return fuseJoinMembers(shapes, false)
+    if (r.timedOut) { diag(safe ? 'join stuck' : 'join tidy-up timed out'); continue }
+    for (const d of r.diags || []) diag(d.kind, d.detail)
+    if (r.error) throw new Error(r.error)
+    return deserializeShape(r.data)
+  }
+  throw new Error('The join got stuck — make the bodies overlap a little instead of only touching, then join again.')
 }
 function fuseOnce(a, b, fuzzy, simplify) {
   const [r, gc] = localGC()
@@ -1683,6 +1728,12 @@ async function gunzipFromBase64(b64) {
 }
 
 self.onmessage = async function(e) {
+  if (e.data.type === 'helperReply') {   // answer to askHelper (see fuseJoinTimed)
+    const resolve = helperWaits.get(e.data.jobId)
+    helperWaits.delete(e.data.jobId)
+    resolve?.(e.data.reply || { unavailable: true })
+    return
+  }
   if (!ocReady) {
     self.postMessage({ type:'error', id:e.data.id, message:'OCC not ready' })
     return
@@ -1771,6 +1822,23 @@ self.onmessage = async function(e) {
         }
       }
       self.postMessage({ type:'result', id, faceKind })
+      return
+    }
+    // Run in the helper copy (cadEngine _runHelperJob) with a time limit.
+    if (type==='joinFuse') {
+      diagLog.length = 0
+      const shapes = params.shapes.map(t => deserializeShape(t))
+      let joined
+      try {
+        const s = fuseJoinMembers(shapes, params.safe)
+        joined = { data: s.serialize() }
+        s.delete()
+      } catch (err) {
+        joined = { error: String(err?.message || err) }
+      } finally {
+        for (const s of shapes) { try { s.delete() } catch { /* already freed */ } }
+      }
+      self.postMessage({ type:'result', id, joined: { ...joined, diags: diagLog.splice(0) } })
       return
     }
     if (type==='shapeHealth') {
@@ -2426,36 +2494,7 @@ self.onmessage = async function(e) {
         }
         if (params.solidId) shapeStore.set(params.solidId, shape)
       } else {
-      shape = shapes.reduce((a, b) => fuseTolerant(a, b))
-      // A fuse can come back wrapped in a Compound container even when it
-      // DID successfully weld into one continuous body — cast() only looks
-      // at the outer shape type, not whether it holds one Solid or several.
-      // Count the actual TopoDS_SOLID sub-shapes: >1 means the members are
-      // still genuinely disjoint (didn't touch/overlap even within
-      // FUSE_FUZZY_TOL) and were just bundled together, not welded — surface
-      // that clearly instead of silently handing back a "join" that would
-      // look merged in the feature tree but never actually weld (e.g. a
-      // later fillet across the "seam" would apply to one member's edge in
-      // isolation and visibly not blend into the other body).
-      const solidCount = [...shape._iterTopo('solid')].length
-      if (solidCount > 1) {
-        throw new Error('The selected bodies don’t touch or overlap — move them so they intersect or share a face before joining.')
-      }
-      // Each fuseTolerant() step already runs SimplifyResult on its OWN
-      // pairwise result, but chaining many members (reduce() above) means a
-      // seam between, say, member 1 and member 10 only becomes exactly
-      // coincident once every fuse in between has run — no single step's
-      // cleanup ever gets a chance to catch it. Left alone this bakes in
-      // redundant coincident edges/faces along those seams, which later
-      // surfaces as literal duplicate overlapping lines when the joined
-      // solid's edges get walked one-by-one (DXF export, ortho drawings,
-      // "include edge"). One more unify pass over the FINAL shape catches
-      // what the per-step passes couldn't.
-      // It can throw where the fuse's own simplify did (revolve cut on a loft):
-      // keep the untidied body then.
-      try {
-        shape = unifiedCopy(shape)
-      } catch { diag('join unify skipped') }
+      shape = await fuseJoinTimed(shapes)
       // A join can come back as ONE solid that is still broken — a hole in its
       // skin (zz-tyre-grousers.trc: a tyre + a projected sweep + 9 Pattern
       // copies of it; a back face went missing). Each grouser joins the tyre

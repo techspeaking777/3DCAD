@@ -39,6 +39,12 @@ class CadEngine {
           return
         }
 
+        if (type === 'helperJob') {
+          const worker = this._worker
+          this._runHelperJob(e.data.job).then(reply => worker.postMessage({ type: 'helperReply', jobId: e.data.jobId, reply }))
+          return
+        }
+
         if (type === 'error' && id === null) {
           // OCC failed to initialize (cadWorker.js's initOC().catch posts this
           // with id:null since there's no per-request id yet). Without this,
@@ -88,6 +94,50 @@ class CadEngine {
     })
 
     return this._readyPromise
+  }
+
+  // A second engine copy for steps that can lock OCC up for good (the join's
+  // tidy-up, see cadWorker fuseJoinTimed). The job gets a time limit; over it,
+  // the copy is stopped (and started fresh next time), so the main worker and
+  // every body in it never get stuck. Resolves the job's result,
+  // {timedOut:true} or {unavailable:true} — never rejects.
+  async _runHelperJob({ type, params, limitMs }) {
+    if (this._helperBroken) return { unavailable: true }
+    if (!this._helper) {
+      const w = new Worker(new URL('./cadWorker.js', import.meta.url), { type: 'module', name: 'cad-helper' })
+      this._helper = w
+      this._helperPending = new Map()
+      this._helperReady = new Promise(resolve => {
+        const t = setTimeout(() => resolve(false), 30000)
+        w.onmessage = (e) => {
+          const d = e.data
+          if (d.type === 'ready') { clearTimeout(t); resolve(true); return }
+          if (d.type === 'error' && d.id === null) { clearTimeout(t); resolve(false); return }
+          const done = this._helperPending.get(d.id)
+          if (!done) return
+          this._helperPending.delete(d.id)
+          done(d.type === 'result' ? d.joined : { error: d.message || 'CAD operation failed' })
+        }
+        w.onerror = () => { clearTimeout(t); resolve(false) }
+      })
+    }
+    const w = this._helper
+    if (!(await this._helperReady)) { this._helperBroken = true; this._stopHelper(w); return { unavailable: true } }
+    if (this._helper !== w) return { timedOut: true }   // stopped by another job while starting
+    const id = ++this._idCounter
+    return new Promise(resolve => {
+      const timer = setTimeout(() => { console.warn('[cadEngine] helper job over time — stopped:', type); this._stopHelper(w) }, limitMs)
+      this._helperPending.set(id, reply => { clearTimeout(timer); resolve(reply) })
+      w.postMessage({ type, id, params })
+    })
+  }
+
+  _stopHelper(w) {
+    if (this._helper !== w) return
+    w.terminate()
+    this._helper = null
+    for (const done of this._helperPending.values()) done({ timedOut: true })
+    this._helperPending.clear()
   }
 
   // ── Public API ──────────────────────────────────────────────────────────────

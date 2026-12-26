@@ -151,9 +151,13 @@ export function faceHitToPlane(hit, overrideEdge = null, { frameOnly = false } =
   // separate 0.5-unit render-only nudge (Viewport3D.jsx's facePlaneIndicator)
   // that was never affected by this and still avoids any z-fighting concern
   // for that indicator on its own.
-  const origin = coplanarVerts.length > 0
+  // Dropped back onto the clicked face's plane: the 0.999 normal test also lets
+  // in a curved face's triangles where it meets this one, a few hundredths of a
+  // mm off it, which pulled every feature sketched here that far into the body
+  // (a near-flush sliver that broke Join: Tape dispenser plate).
+  const origin = originPlane.projectPoint(coplanarVerts.length > 0
     ? coplanarVerts.reduce((s,v)=>s.add(v), new THREE.Vector3()).multiplyScalar(1/coplanarVerts.length)
-    : hit.point.clone()
+    : hit.point.clone(), new THREE.Vector3())
 
   // Orient the sketch from the CLICKED edge, not a geometric guess. Four
   // rounds of "derive up/horizontal from face proportions alone" (Gram-Schmidt

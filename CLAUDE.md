@@ -118,6 +118,8 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 ## Saving
 
 - **Autosave** only once a file handle or cloud id exists (never opens a picker); manual saves call `markSaved(kind)`.
+- **Recovery copy** (`tools/recovery.js`, IndexedDB, never leaves the device): always on, 3 s after `features`/`solids` change (recipe + snapshots), saved or not; an empty project never overwrites it. Start screen offers it as CONTINUE (`continueRecovery`: no file handle / cloud id, Save asks); New stays the default selection (shared computers).
+- **Auto-names** continue from an opened file's highest numbers (`seedFeatureCounts` in `applyLoadedProject`) — never restart at 1.
 - **Snapshots** (`snapshots:{version, fingerprint, shapes}`): accepted only if `featuresFingerprint` matches; `collectShapeSnapshots` returns null while the engine is busy; `saveProjectFileAs` awaits snapshots AFTER the picker (needs the click's activation); cloud capped at `CLOUD_SNAPSHOT_BUDGET`.
 
 ## Classroom website (stem4schools.net)

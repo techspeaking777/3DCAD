@@ -44,6 +44,7 @@ import SaveAsPanel from './tools/SaveAsPanel.jsx'
 import CloudSavePanel from './tools/CloudSavePanel.jsx'
 import CloudOpenPanel from './tools/CloudOpenPanel.jsx'
 import SplashScreen from './SplashScreen.jsx'
+import { saveRecovery, loadRecovery } from './tools/recovery.js'
 import { useDraggablePanel, DragHandle } from './tools/useDraggablePanel.jsx'
 import {
   IconLine, IconRect, IconRectCentre, IconArc3, IconCircle, IconTrim, IconDelete, IconExtend, IconCorner, IconOffset,
@@ -3783,7 +3784,23 @@ const App3D = forwardRef(function App3D(props, ref) {
     } catch { setLoadError('Could not open the lesson\'s starter file.') }
   }
 
+  // Auto-names carry on from the opened file's highest numbers ("Join 2" after
+  // its "Join 1"), never down — the counters used to restart at 1 on every
+  // open, giving two "Extrude 1" rows (and Bolt's eye-<name> points at the first).
+  function seedFeatureCounts(list) {
+    const KEYS = { 'Sketch':'sketch', 'Extrude':'extrude', 'Revolve':'revolve', 'Revolve Cut':'revolvecut', 'Loft Cut':'loftcut',
+      'Cutout':'cutout', 'Fillet':'fillet', 'Soften':'soften', 'Smooth':'smooth', 'Chamfer':'chamfer', 'Shell':'shell',
+      'Mirror':'mirror', 'Join':'join', 'Subtract':'subtract', 'Loft':'loft', 'Sweep':'sweep', 'Spring':'spring' }
+    const c = featureCountRef.current
+    for (const f of list || []) {
+      const m = /^(.+?) (\d+)$/.exec(f?.name || '')
+      const key = m && KEYS[m[1]]
+      if (key) c[key] = Math.max(c[key] ?? 0, Number(m[2]))
+    }
+  }
+
   async function applyLoadedProject({ features: newFeatures, sheet, snapshots }) {
+    seedFeatureCounts(newFeatures)
     setFeatures(newFeatures)
     props.onSheetLoaded?.(sheet)
     try {
@@ -3987,6 +4004,41 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
     return () => timers.forEach(clearTimeout)
   },[features,solids,autosaveOn,showSplash])
+
+  // Recovery copy (tools/recovery.js): always on, saved or not, a few seconds
+  // after the model changes. An empty project never overwrites it, so New by
+  // mistake still leaves the last work to CONTINUE on the next start screen.
+  const [recovery,setRecovery]=useState(null)
+  const recoveryLastRef=useRef(null)
+  useEffect(()=>{ loadRecovery().then(setRecovery) },[])
+  useEffect(()=>{
+    if (showSplash || !features.length) return
+    const t = setTimeout(async () => {
+      let recipe
+      try { recipe = serializeProject(features, solids, props.getSheetData?.()) } catch { return }
+      if (recipe === recoveryLastRef.current) return
+      recoveryLastRef.current = recipe
+      let text = recipe
+      try {
+        const snaps = await collectShapeSnapshots(Infinity)
+        if (snaps?.length) text = serializeProject(features, solids, props.getSheetData?.(), snaps)
+      } catch { /* snapshots are only a cache */ }
+      saveRecovery({ text, name: projectName, savedAt: Date.now(), features: features.length })
+    }, 3000)
+    return () => clearTimeout(t)
+  },[features,solids,showSplash])
+  async function continueRecovery() {
+    const rec = recovery
+    if (!rec) return
+    try {
+      const projectData = parseProjectData(JSON.parse(rec.text))
+      resetAllToolState()
+      updateProjectName(rec.name || null)
+      projectFileHandleRef.current = null; cloudProjectIdRef.current = null; cloudOwnerRef.current = null; setFeedback(null)
+      autosaveBaseRef.current = { local: null, cloud: null }
+      await applyLoadedProject(projectData)
+    } catch { setLoadError('Could not bring back the last model.') }
+  }
 
   // Imports a STEP file as a brand-new top-level solid body — same "push a
   // new solid+feature" shape as commitExtrude's plain (non-cutout) success
@@ -16289,9 +16341,10 @@ const App3D = forwardRef(function App3D(props, ref) {
     >
 
       {showSplash && (
-        <SplashScreen onChoose={which => {
+        <SplashScreen recovery={recovery} onChoose={which => {
           setShowSplash(false)
           if (which === 'open') loadProjectFileRef.current?.click()
+          if (which === 'continue') continueRecovery()
         }} />
       )}
 

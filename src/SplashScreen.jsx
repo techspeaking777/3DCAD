@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 
 // Arcade attract-screen title, shown once on load. "1 PLAYER"/"2 PLAYER" are
 // pure theming (this app has no multiplayer concept) but each maps to a real
@@ -6,7 +6,7 @@ import { useEffect, useState } from 'react'
 // arrow keys move the selector like a real cabinet, Enter/click/tap confirms.
 const PIXEL_FONT = "'Press Start 2P', monospace"
 
-const OPTIONS = [
+const BASE_OPTIONS = [
   { id: 'new',  label: '1 PLAYER', sub: 'New Project' },
   { id: 'open', label: '2 PLAYER', sub: 'Open Project' },
 ]
@@ -26,8 +26,27 @@ const TIPS = [
   'Press Fit to zoom out and see your whole model.',
 ]
 
-export default function SplashScreen({ onChoose }) {
-  const [sel, setSel] = useState(0)
+// CONTINUE (first, picked by default) brings back the recovery copy — the last
+// model worked on in this browser (tools/recovery.js), saved or not.
+function ago(ms) {
+  const m = Math.round((Date.now() - ms) / 60000)
+  if (m < 1) return 'just now'
+  if (m < 60) return m + ' min ago'
+  const h = Math.round(m / 60)
+  if (h < 24) return h + (h === 1 ? ' hour ago' : ' hours ago')
+  const d = Math.round(h / 24)
+  return d + (d === 1 ? ' day ago' : ' days ago')
+}
+
+export default function SplashScreen({ onChoose, recovery }) {
+  const OPTIONS = useMemo(() => recovery
+    ? [{ id: 'continue', label: 'CONTINUE', sub: 'Last model' + (recovery.name ? ' · ' + recovery.name.replace(/\.trc$/i, '') : '') + ' · ' + ago(recovery.savedAt) }, ...BASE_OPTIONS]
+    : BASE_OPTIONS, [recovery])
+  // Selection is kept by id (CONTINUE arrives a moment after first paint and
+  // shifts the rows). New stays the default: on a shared computer a stray
+  // click must not open someone else's last model.
+  const [selId, setSelId] = useState('new')
+  const sel = Math.max(0, OPTIONS.findIndex(o => o.id === selId))
   // Start on a random tip so repeat visitors don't always see the same one.
   const [tip, setTip] = useState(() => Math.floor(Math.random() * TIPS.length))
   useEffect(() => {
@@ -42,7 +61,8 @@ export default function SplashScreen({ onChoose }) {
       if (document.querySelector('[data-welcome-modal]')) return
       if (e.key === 'ArrowUp' || e.key === 'ArrowDown') {
         e.preventDefault()
-        setSel(s => (s + 1) % OPTIONS.length)
+        const step = e.key === 'ArrowUp' ? OPTIONS.length - 1 : 1
+        setSelId(OPTIONS[(sel + step) % OPTIONS.length].id)
       } else if (e.key === 'Enter' || e.key === ' ') {
         e.preventDefault()
         onChoose(OPTIONS[sel].id)
@@ -50,7 +70,7 @@ export default function SplashScreen({ onChoose }) {
     }
     window.addEventListener('keydown', onKey, true)
     return () => window.removeEventListener('keydown', onKey, true)
-  }, [sel, onChoose])
+  }, [sel, onChoose, OPTIONS])
 
   return (
     <div
@@ -77,7 +97,7 @@ export default function SplashScreen({ onChoose }) {
         {OPTIONS.map((opt, i) => (
           <div key={opt.id}
             onClick={e => { e.stopPropagation(); onChoose(opt.id) }}
-            onMouseEnter={() => setSel(i)}
+            onMouseEnter={() => setSelId(opt.id)}
             style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 6 }}>
             <div style={{
               fontFamily: PIXEL_FONT, fontSize: 18,

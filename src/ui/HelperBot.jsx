@@ -364,6 +364,8 @@ function HelperBotInner({ viewportRef, featureCount, onClose, info, lesson, onLe
       lastCount.current = featureCount
       return () => clearTimeout(t)
     }
+    // A step taken back off (e.g. a Smooth that failed) — no cheer for it.
+    if (featureCount < lastCount.current) setYay(false)
     lastCount.current = featureCount
   }, [featureCount])
 

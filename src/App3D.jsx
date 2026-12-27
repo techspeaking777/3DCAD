@@ -2131,9 +2131,11 @@ const App3D = forwardRef(function App3D(props, ref) {
   async function cloudSaveOver() {
     clearCloudConflict()
     try {
-      const dataObj = JSON.parse(serializeProject(features, solids, props.getSheetData?.(), await collectShapeSnapshots(CLOUD_SNAPSHOT_BUDGET).catch(() => null)))
-      await assertSameCloudAccount()
-      await writeCloud(cloudProjectIdRef.current, withThumbnail(dataObj), true)
+      await queueLocal(async () => {   // after any autosave in flight (see handleCloudSaveClick)
+        const dataObj = JSON.parse(serializeProject(features, solids, props.getSheetData?.(), await collectShapeSnapshots(CLOUD_SNAPSHOT_BUDGET).catch(() => null)))
+        await assertSameCloudAccount()
+        await writeCloud(cloudProjectIdRef.current, withThumbnail(dataObj), true)
+      })
       markSaved('cloud')
       flashSaved('Saved to your account')
     } catch (err) {
@@ -2165,6 +2167,10 @@ const App3D = forwardRef(function App3D(props, ref) {
   // features: ordered list of {type:'sketch'|'extrude', id, name, ...}
   // sketches hold their own geometry; working arrays are the active sketch buffer
   const [features,setFeatures]=useState([])
+  // The latest features/solids, for slow commits that check after an await
+  // whether what they worked on is still there unchanged (joinStillValid).
+  const liveFeaturesRef = useRef(features); liveFeaturesRef.current = features
+  const liveSolidsRef = useRef(solids); liveSolidsRef.current = solids
 
   // Minimal surface exposed to AppShell/the Drawing tab — just enough to
   // populate OrthoViewsPanel's solid picker. Deliberately NOT lifting
@@ -4012,9 +4018,13 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (!cloudLoggedIn) { window.open('/student-login?next=%2Ftools%2F3d-cad%2Findex.html', '_blank'); return }
     if (cloudProjectIdRef.current) {
       try {
-        const dataObj = JSON.parse(serializeProject(features, solids, props.getSheetData?.(), await collectShapeSnapshots(CLOUD_SNAPSHOT_BUDGET).catch(() => null)))
-        await assertSameCloudAccount()
-        await writeCloud(cloudProjectIdRef.current, withThumbnail(dataObj))
+        // Queued behind any autosave still being sent: both would carry the same
+        // last-saved time, and the second would be refused as "saved elsewhere".
+        await queueLocal(async () => {
+          const dataObj = JSON.parse(serializeProject(features, solids, props.getSheetData?.(), await collectShapeSnapshots(CLOUD_SNAPSHOT_BUDGET).catch(() => null)))
+          await assertSameCloudAccount()
+          await writeCloud(cloudProjectIdRef.current, withThumbnail(dataObj))
+        })
         clearCloudConflict()
         markSaved('cloud')
         flashSaved(feedbackRef.current ? `Saved to ${feedbackRef.current.studentName}'s folder` : 'Saved to your account')
@@ -4133,7 +4143,7 @@ const App3D = forwardRef(function App3D(props, ref) {
             const snaps = await collectShapeSnapshots(kind === 'cloud' ? CLOUD_SNAPSHOT_BUDGET : Infinity)
             if (snaps?.length) data = serializeProject(features, solids, props.getSheetData?.(), snaps)
           } catch { /* snapshots are only a cache — save the recipe without them */ }
-          await write(data)
+          if (await write(data) === 'skip') return
           autosaveBaseRef.current[kind] = recipe
           setAutosaveMsg({ text: 'Autosaved ' + clock(), error: false })
         } catch (err) {
@@ -4145,6 +4155,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (hasFile) {
       const handle = projectFileHandleRef.current
       timers.push(setTimeout(() => run('local', async data => {
+        if (projectFileHandleRef.current !== handle) return 'skip'   // Save As moved to another file meanwhile
         if (await fileChangedElsewhere(handle)) {
           setFileConflictBoth(true)
           const err = new Error('saved elsewhere'); err.conflict = true; throw err
@@ -9583,6 +9594,16 @@ const App3D = forwardRef(function App3D(props, ref) {
   // needed to rebuild them fresh if the Join is later deleted (see
   // rebuildFeatureSolid). No "live" tracking needed afterward: members can't
   // be edited while locked, so nothing can go stale the way a Mirror source can.
+  // A Join/Subtract can take many seconds and nothing stops editing meanwhile:
+  // after the await, every member must still be there, not joined, with the same
+  // built body (a rebuild makes a new group) — else the result is dropped.
+  function joinStillValid(memberFeats, memberSolids) {
+    const fs = liveFeaturesRef.current, ss = liveSolidsRef.current
+    return memberFeats.every(m => { const f = fs.find(x => x.id === m.id); return f && !f.joinedInto }) &&
+      memberSolids.every(m => ss.find(x => x.id === m.id)?.group === m.group)
+  }
+  const JOIN_CHANGED_MSG = 'The bodies changed while they were joining, so nothing was joined — join them again.'
+
   async function commitJoin() {
     const selIds = joinSel
     resetJoin3D()
@@ -9590,9 +9611,8 @@ const App3D = forwardRef(function App3D(props, ref) {
     const memberFeats = selIds.map(id => features.find(f => f.id === id)).filter(Boolean)
     const memberSolids = memberFeats.map(f => solids.find(s => s.id === f.solidId)).filter(Boolean)
     if (memberSolids.length < 2) return
-    feat3d.commit(features)
     try {
-      await joinMembers(memberFeats, memberSolids, features)
+      await joinMembers(memberFeats, memberSolids, features, { joinTool: true })
     } catch (err) {
       console.error('Join failed:', err)
       setCadError(`Join failed: ${err.message || String(err)}`)
@@ -9605,7 +9625,9 @@ const App3D = forwardRef(function App3D(props, ref) {
   // from (for a just-made extrude that includes the feature not yet in state).
   // The first member's colour wins, so list the body that should keep its
   // colour first. Throws on failure — callers report it.
-  async function joinMembers(memberFeats, memberSolids, allFeatures) {
+  // joinTool: the Join tool itself (its members are all in the tree already — "Join to
+  // body" passes a body not added yet, and makes its own undo step).
+  async function joinMembers(memberFeats, memberSolids, allFeatures, { joinTool = false } = {}) {
     const newSolidId = Date.now()
     const members = memberSolids.map(s => ({
       solidId: s.id, base: buildBaseWorkerParams(s), ops: buildSolidOpsForWorker(s, allFeatures),
@@ -9613,6 +9635,10 @@ const App3D = forwardRef(function App3D(props, ref) {
     const gen = projectGenRef.current
     const meshData = await cadEngine.joinShapes({ solidId: newSolidId, members, check: true })
     if (gen !== projectGenRef.current) return   // another project was opened while it ran
+    if (joinTool) {
+      if (!joinStillValid(memberFeats, memberSolids)) throw new Error(JOIN_CHANGED_MSG)
+      feat3d.commit(liveFeaturesRef.current)   // the undo step only once it worked
+    }
     const group = replicadMeshToThree(meshData, memberSolids[0].color, newSolidId)
     // The join went through but OCC says the result is flawed (a hole in its
     // skin) — usually bodies resting almost exactly on each other's surfaces.
@@ -9719,7 +9745,6 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (memberSolids.length < 2 || memberFeats.length !== memberSolids.length) return
     setSubtractBusy(true)
     resetSubtract3D()
-    feat3d.commit(features)
     try {
       const newSolidId = Date.now()
       const members = memberSolids.map(s => ({
@@ -9728,6 +9753,8 @@ const App3D = forwardRef(function App3D(props, ref) {
       const gen = projectGenRef.current
       const meshData = await cadEngine.joinShapes({ solidId: newSolidId, members, mode: 'subtract' })
       if (gen !== projectGenRef.current) return   // another project was opened while it ran
+      if (!joinStillValid(memberFeats, memberSolids)) throw new Error(JOIN_CHANGED_MSG)
+      feat3d.commit(liveFeaturesRef.current)   // the undo step only once it worked
       const color = memberSolids[0].color
       const group = replicadMeshToThree(meshData, color, newSolidId)
       const featId = `subtract-${newSolidId}`

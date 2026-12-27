@@ -148,12 +148,13 @@ class CadEngine {
           const d = e.data
           if (d.type === 'ready') { clearTimeout(t); resolve(true); return }
           if (d.type === 'error' && d.id === null) { clearTimeout(t); resolve(false); return }
+          if (d.type === 'fatal') { this._stopHelper(w); return }   // crashed (out of memory): don't wait out the time limit
           const done = this._helperPending.get(d.id)
           if (!done) return
           this._helperPending.delete(d.id)
           done(d.type === 'result' ? d.joined : { error: d.message || 'CAD operation failed' })
         }
-        w.onerror = () => { clearTimeout(t); resolve(false) }
+        w.onerror = () => { clearTimeout(t); resolve(false); this._stopHelper(w) }
       })
     }
     const w = this._helper

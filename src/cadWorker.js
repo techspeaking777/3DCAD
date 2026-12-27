@@ -2038,11 +2038,19 @@ self.onmessage = async function(e) {
     // The recipe stays the source of truth; a body that is missing here, or fails to
     // restore, is simply rebuilt from it by the app.
     if (type==='snapshotShapes') {
-      const items = []
+      // Every body is copied out BEFORE the first await: other jobs run while
+      // this one waits on gzip, and a cut landing in between would otherwise put
+      // a body one step ahead of the recipe being saved into the file.
+      const texts = []
       for (const solidId of params.solidIds) {
         const shape = shapeStore.get(solidId)
         if (!shape || shape.isNull) continue
-        try { items.push({ solidId, data: await gzipToBase64(shape.serialize()) }) }
+        try { texts.push({ solidId, text: shape.serialize() }) }
+        catch (err) { console.warn('[cadWorker] snapshot failed for', solidId, err) }
+      }
+      const items = []
+      for (const { solidId, text } of texts) {
+        try { items.push({ solidId, data: await gzipToBase64(text) }) }
         catch (err) { console.warn('[cadWorker] snapshot failed for', solidId, err) }
       }
       self.postMessage({ type:'result', id, snapshots: items })

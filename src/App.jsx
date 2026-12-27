@@ -1,4 +1,5 @@
 import { useState, useRef, useEffect, useMemo, useCallback, forwardRef, useImperativeHandle } from 'react'
+import { sketchSideFit } from './ui/sideFit.js'
 import { pxToMm, mmToPx, ALIGN_SNAP_DIST, ACQUIRE_DIST, SELECT_DIST, LINE_SNAP_DIST, SNAP_DIST, norm2pi, zoomRef, trackingDist } from './constants.js'
 import { angleOnArc, computeAllIntersections, circleCircleIntersect } from './geometry/intersections.js'
 import { getGeoSnap, getAllSnapPoints, checkAngle, checkAngleTight, getAngleSnap, applyTracking, computeLiveAngle, getTanPtsOnCircle, getExternalTangentPairs, nearestPt, nearestOnSegment } from './geometry/snap.js'
@@ -347,9 +348,25 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
   // the available area is smaller than the full window (a tab bar sits
   // above it), so reading the window directly would overshoot.
   useEffect(()=>{
-    const el=rootDivRef.current
+    // The canvas fills its own box (the steps bar floats over it), so measure
+    // that box — the tools column's width changes with the window height.
+    const el=canvasBoxRef.current
     if(!el) return
-    const update=()=>setCanvasSize({w:el.clientWidth-56,h:el.clientHeight-52})
+    const update=()=>setCanvasSize({w:el.clientWidth,h:el.clientHeight})
+    update()
+    const ro=new ResizeObserver(update)
+    ro.observe(el)
+    return ()=>ro.disconnect()
+  },[])
+
+  // Tools column fits the window height (ui/sideFit.js, shared with App3D).
+  const canvasBoxRef=useRef(null)
+  const sidebarRef=useRef(null)
+  const [sideH,setSideH]=useState(800)
+  useEffect(()=>{
+    const el=sidebarRef.current
+    if(!el) return
+    const update=()=>setSideH(el.clientHeight)
     update()
     const ro=new ResizeObserver(update)
     ro.observe(el)
@@ -3830,6 +3847,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
     ['mirror',     IconMirror,     'Mirror',         '#9C27B0'],
   ]
 
+  const sideFit=sketchSideFit(toolConfig.length, sideH)   // tools column fits the window height
   const btnBase={border:'none',borderRadius:5,cursor:'pointer',padding:4,display:'flex',alignItems:'center',justifyContent:'center',width:68,height:68,transition:'background 0.1s'}
   const zoomPct=Math.round(viewTransform.scale*100)
 
@@ -4585,15 +4603,23 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
 
   return (
     <div ref={rootDivRef} style={{display:'flex',height:'100%',outline:'none'}} tabIndex={0} onKeyDown={handleKeyDown}>
-      <div style={{width:72,background:'#1e1e1e',display:'flex',flexDirection:'column',padding:'8px 4px',gap:4}}>
+      <div ref={sidebarRef} style={{width:sideFit.width,background:'#1e1e1e',flexShrink:0,
+        ...(sideFit.cols > 1
+          ? { display:'grid', gridTemplateColumns:`repeat(2, ${sideFit.btn}px)`, gridAutoRows:sideFit.btn, alignContent:'start' }
+          : { display:'flex', flexDirection:'column' }),
+        padding:'8px 4px',gap:5,overflowY:'auto',overflowX:'hidden'}}>
         {toolConfig.map(([t,Icon,title,activeColor])=>(
           <div key={t} style={{position:'relative'}}>
             <button
               onClick={()=>pickSketchTool(t)}
               title={title}
-              style={{...btnBase,background:tool===t?activeColor+'33':'transparent',
+              style={{...btnBase,width:sideFit.btn,height:sideFit.btn,padding:0,background:tool===t?activeColor+'33':'transparent',
                 outline:tool===t?`2px solid ${activeColor}`:'none',outlineOffset:'-2px'}}>
-              <Icon active={tool===t} />
+              {sideFit.k === 1 ? <Icon active={tool===t} /> : (
+                <div style={{width:48*sideFit.k, height:62*sideFit.k}}>
+                  <div style={{transform:`scale(${sideFit.k})`, transformOrigin:'top left'}}><Icon active={tool===t}/></div>
+                </div>
+              )}
             </button>
           </div>
         ))}
@@ -4631,7 +4657,7 @@ const DrawingApp = forwardRef(function DrawingApp({ getSolidIds }, ref) {
         </div>
         {/* ── Canvas ── */}
         <div style={{flex:1,display:'flex',minHeight:0}}>
-          <div style={{flex:1,overflow:'hidden',minWidth:0,position:'relative'}}>
+          <div ref={canvasBoxRef} style={{flex:1,overflow:'hidden',minWidth:0,position:'relative'}}>
           <SmartStepBar {...(drawingToolRibbon() || { op: null })}/>
           <canvas ref={canvasRef}
           width={canvasSize.w} height={canvasSize.h}

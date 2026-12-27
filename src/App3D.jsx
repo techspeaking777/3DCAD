@@ -33,6 +33,7 @@ import ReplayPanel from './tools/ReplayPanel.jsx'
 import { SmartStepBar } from './ui/StepRibbon.jsx'
 import { featureNeeds, isBodyOwner, baseFeatureOf } from './tools/featureDeps.js'
 import { buildBodyTree } from './tools/bodyTree.js'
+import { sketchSideFit, featureTileHeight } from './ui/sideFit.js'
 import { replicadMeshToThree } from './cadMesh.js'
 import { smoothMeshAsync } from './tools/smoothClient.js'
 import { traceContours, loadImageToCanvas, contoursToLines } from './tools/traceImage.js'
@@ -1247,6 +1248,7 @@ function OffsetDistanceField({ color, value, onChange, onUse, label='OFFSET', un
 // reads as the same "thing" as its toolbar button rather than a separately
 // invented palette. Revolve has no toolbar button of its own (triggered via
 // the Axis tool inside a sketch), so it shares Extrude's gold.
+
 // New bodies cycle through these (extrudeColor). No red (cuts) or green (picks).
 const BODY_PALETTE = ['#3a7bd5', '#ff8a3d', '#26a69a', '#f4c430', '#9c6ade', '#ec6fa5', '#4fc3f7', '#a1887f']
 
@@ -2739,6 +2741,21 @@ const App3D = forwardRef(function App3D(props, ref) {
     ro.observe(el)
     return ()=>ro.disconnect()
   },[])
+
+  // The tools column fits the window's height (short laptops / Chromebooks used
+  // to need Ctrl − or a scroll bar): sideH = its measured height, read by
+  // sideFit() at render.
+  const sidebarRef = useRef(null)
+  const [sideH, setSideH] = useState(800)
+  useEffect(() => {
+    const el = sidebarRef.current
+    if (!el) return
+    const update = () => setSideH(el.clientHeight)
+    update()
+    const ro = new ResizeObserver(update)
+    ro.observe(el)
+    return () => ro.disconnect()
+  }, [])
 
   // Called by Viewport3D whenever the camera zoom changes
   function handleScaleChange(newScale){
@@ -16644,6 +16661,7 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   const btnBase={border:'none',borderRadius:5,cursor:'pointer',padding:4,display:'flex',alignItems:'center',justifyContent:'center',width:68,height:68,transition:'background 0.1s'}
   const zoomPct=Math.round(viewTransform.scale*100)
+  const sketchFit = sketchSideFit(toolConfig.length, sideH)   // tools column fits the window height
 
   // Live size for the Rectangle / Arc panels' placeholder text
   let shapeLive=null
@@ -16898,7 +16916,12 @@ const App3D = forwardRef(function App3D(props, ref) {
 
 
       {/* ══ LEFT SIDEBAR ══════════════════════════════════════════════════════ */}
-      <div style={{width: sketchMode ? 72 : 161, background:'#1a1a2e',display:'flex',flexDirection:'column',
+      <div ref={sidebarRef} style={{width: sketchMode ? sketchFit.width : 161, background:'#1a1a2e',
+        // Two sketch-tool columns = a fixed grid (a flex wrap fell back to one column
+        // whenever a scroll bar took a few pixels).
+        ...(sketchMode && sketchFit.cols > 1
+          ? { display:'grid', gridTemplateColumns:`repeat(2, ${sketchFit.btn}px)`, gridAutoRows:sketchFit.btn, alignContent:'start', overflowX:'hidden' }
+          : { display:'flex', flexDirection:'column' }),
         padding:'8px 4px',gap:5,overflowY:'auto',borderRight:'1px solid #2a2a4a',
         transition:'background 0.3s, width 0.2s'}}>
 
@@ -16912,9 +16935,13 @@ const App3D = forwardRef(function App3D(props, ref) {
                   data-help={`tool-${t}`}
                   onClick={()=>pickSketchTool(t)}
                   title={title}
-                  style={{...btnBase,background:tool===t?activeColor+'33':'transparent',
+                  style={{...btnBase, width:sketchFit.btn, height:sketchFit.btn, padding:0, background:tool===t?activeColor+'33':'transparent',
                     outline:tool===t?`2px solid ${activeColor}`:'none',outlineOffset:'-2px'}}>
-                  <Icon active={tool===t}/>
+                  {sketchFit.k === 1 ? <Icon active={tool===t}/> : (
+                    <div style={{width:48*sketchFit.k, height:62*sketchFit.k}}>
+                      <div style={{transform:`scale(${sketchFit.k})`, transformOrigin:'top left'}}><Icon active={tool===t}/></div>
+                    </div>
+                  )}
                 </button>
               </div>
             ))}
@@ -16951,6 +16978,7 @@ const App3D = forwardRef(function App3D(props, ref) {
               const shown = ORDER.filter(btn => !simpleMode || !ADVANCED_SOLID_TOOL_IDS.has(btn.id))
               const ROWS = []
               for (let i = 0; i < shown.length; i += 2) ROWS.push(shown.slice(i, i + 2))
+              const tileH = featureTileHeight(ROWS.length, sideH)
               // Same "is this tool currently running" checks as before, now
               // keyed by the underlying add/cut tool id so both variants of a
               // shape button can light it up.
@@ -16990,12 +17018,12 @@ const App3D = forwardRef(function App3D(props, ref) {
                             setOpFlyout({ id, top: r.top, left: r.right + 6 })
                           }}
                           style={{...btnBase, flexDirection:'column', gap:1, position:'relative',
-                            flex: 1, minWidth:0, height:99,
+                            flex: 1, minWidth:0, height:tileH,
                             background: isActive || flyoutOpen ? shownColor+'33' : 'transparent',
                             outline: isActive || flyoutOpen ? `2px solid ${shownColor}` : `1px dashed ${color}55`,
                             outlineOffset:'-2px',
                           }}>
-                          {(() => { const Icon = SOLID_ICON_COMPONENTS[id]; return <Icon color={shownColor} size={44}/> })()}
+                          {(() => { const Icon = SOLID_ICON_COMPONENTS[id]; return <Icon color={shownColor} size={Math.round(44 * tileH / 99)}/> })()}
                           <span style={{fontSize:9,fontFamily:'monospace',color:shownColor,letterSpacing:'0.01em',textAlign:'center'}}>
                             {shownLabel}
                           </span>

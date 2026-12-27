@@ -97,7 +97,7 @@ class CadEngine {
             snapshots ? { snapshots } :
             restored ? { restored } :
             health ? { health } :
-            diagnostics ? { diagnostics } :
+            diagnostics ? { diagnostics, memMb: e.data.memMb ?? null } :
             cleared ? { cleared } :
             relocated ? { relocated } :
             centers ? { centers } :

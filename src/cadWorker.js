@@ -1,6 +1,6 @@
 import opencascade from 'replicad-opencascadejs/src/replicad_single.js'
 import opencascadeWasm from 'replicad-opencascadejs/src/replicad_single.wasm?url'
-import { setOC, EdgeFinder, ProjectionCamera, Sketcher, CompoundSketch, Plane, makePlane, sketchCircle, sketchHelix, getOC, cast, localGC, FaceFinder, Vector, importSTEP, deserializeShape, makeBSplineApproximation, makeCompound, assembleWire, genericSweep, DistanceQuery, makeVertex } from 'replicad'
+import { setOC, Shape, Face, EdgeFinder, ProjectionCamera, Sketcher, CompoundSketch, Plane, makePlane, sketchCircle, sketchHelix, getOC, cast, localGC, FaceFinder, Vector, importSTEP, deserializeShape, makeBSplineApproximation, makeCompound, assembleWire, genericSweep, DistanceQuery, makeVertex } from 'replicad'
 import { projectedProfilePlane, dedupePoints3d } from './tools/sweepProject.js'
 import { springFrame } from './tools/springMath.js'
 
@@ -333,7 +333,7 @@ function cutTolerantUntimed(a, b) {
       console.warn('[cadWorker] combined cut failed — cutting the shapes one at a time', e)
       diag('cut done one shape at a time')
       let s = a
-      for (const t of b) s = cutTolerant(s, t)
+      for (const t of b) { const next = cutTolerant(s, t); if (s !== a) freeShapes(s); s = next }
       return s
     }
   }
@@ -564,11 +564,16 @@ function projectEdge(edge, project, lines, circles, arcs, splines, viewNormal) {
 function getSeamEdgeHashes(shape) {
   const oc = getOC()
   const seamHashes = new Set()
-  for (const face of shape.faces) {
-    for (const edge of face.edges) {
-      if (oc.BRepTools.IsReallyClosed(edge.wrapped, face.wrapped)) seamHashes.add(edge.hashCode)
+  const [r, gc] = localGC()   // free the wrappers now (see Shape.prototype.mesh)
+  try {
+    for (const face of shape.faces) {
+      r(face)
+      for (const edge of face.edges) {
+        r(edge)
+        if (oc.BRepTools.IsReallyClosed(edge.wrapped, face.wrapped)) seamHashes.add(edge.hashCode)
+      }
     }
-  }
+  } finally { gc() }
   return seamHashes
 }
 
@@ -1852,8 +1857,141 @@ initOC().catch(err =>
   self.postMessage({ type:'error', id:null, message:`OCC: ${err.message}` })
 )
 
+// replicad's Shape._mesh makes a BRepMesh_IncrementalMesh and never deletes it: the
+// mesher keeps its whole working data, so every mesh (the app meshes after every
+// step, and STL export) leaked about a body's worth of OCC memory — ~130 MB per
+// 100 steps on a holed plate, never given back. The triangulation it makes stays
+// on the shape's faces; only the mesher object is freed.
+Shape.prototype._mesh = function ({ tolerance = 1e-3, angularTolerance = 0.1 } = {}) {
+  const mesher = new this.oc.BRepMesh_IncrementalMesh_2(this.wrapped, tolerance, false, angularTolerance, false)
+  mesher.delete()
+}
+// replicad's mesh()/triangulation() leave every Face wrapper and helper object
+// (incl. a handle on each face's Poly_Triangulation) to the JS finalizer, which
+// almost never runs in this worker — so every OLD body stayed alive through its
+// faces even after we freed it. Same output as replicad's, freed straight away.
+Shape.prototype.mesh = function ({ tolerance = 1e-3, angularTolerance = 0.1 } = {}) {
+  this._mesh({ tolerance, angularTolerance })
+  const triangles = [], vertices = [], normals = [], faceGroups = []
+  const faces = this.faces
+  try {
+    for (const face of faces) {
+      const tri = face.triangulation(vertices.length / 3)
+      if (!tri) continue
+      faceGroups.push({ start: triangles.length, count: tri.trianglesIndexes.length, faceId: face.hashCode })
+      for (const v of tri.trianglesIndexes) triangles.push(v)
+      for (const v of tri.vertices) vertices.push(v)
+      for (const v of tri.verticesNormals) normals.push(v)
+    }
+  } finally { for (const f of faces) { try { f.delete() } catch { /* already freed */ } } }
+  return { triangles, vertices, normals, faceGroups }
+}
+// Same for meshEdges — which also made a gp_Trsf copy per outline point and never
+// freed it (not even the finalizer could).
+Shape.prototype.meshEdges = function ({ tolerance = 1e-3, angularTolerance = 0.1 } = {}) {
+  const [r, gc] = localGC()
+  const oc = this.oc
+  const recordedEdges = new Set(), lines = [], edgeGroups = []
+  const addEdge = () => {
+    const start = lines.length
+    let prev = null
+    return [
+      p => { const pt = [p.X(), p.Y(), p.Z()]; if (prev) lines.push(prev[0], prev[1], prev[2], pt[0], pt[1], pt[2]); prev = pt },
+      edgeHash => { edgeGroups.push({ start: start / 3, count: (lines.length - start) / 3, edgeId: edgeHash }); recordedEdges.add(edgeHash) },
+    ]
+  }
+  try {
+    const aLocation = r(new oc.TopLoc_Location_1())
+    for (const face of this.faces) {
+      r(face)
+      const triangulation = r(oc.BRep_Tool.Triangulation(face.wrapped, aLocation, 0))
+      if (triangulation.IsNull()) continue
+      const tri = triangulation.get()
+      for (const edge of face.edges) {
+        r(edge)
+        if (recordedEdges.has(edge.hashCode)) continue
+        const edgeLoc = r(new oc.TopLoc_Location_1())
+        const polygon = r(oc.BRep_Tool.PolygonOnTriangulation_1(edge.wrapped, triangulation, edgeLoc))
+        const edgeNodes = polygon?.get()?.Nodes()
+        if (!edgeNodes) continue
+        r(edgeNodes)
+        const trsf = r(edgeLoc.Transformation())
+        const [recordPoint, done] = addEdge()
+        for (let i = edgeNodes.Lower(); i <= edgeNodes.Upper(); i++) recordPoint(r(r(tri.Node(edgeNodes.Value(i))).Transformed(trsf)))
+        done(edge.hashCode)
+      }
+    }
+    const trsf0 = r(aLocation.Transformation())
+    for (const edge of this.edges) {
+      r(edge)
+      const edgeHash = edge.hashCode
+      if (recordedEdges.has(edgeHash)) continue
+      const adaptorCurve = r(new oc.BRepAdaptor_Curve_2(edge.wrapped))
+      const tangDef = r(new oc.GCPnts_TangentialDeflection_2(adaptorCurve, tolerance, angularTolerance, 2, 1e-9, 1e-7))
+      const [recordPoint, done] = addEdge()
+      for (let j = 0; j < tangDef.NbPoints(); j++) recordPoint(r(r(tangDef.Value(j + 1)).Transformed(trsf0)))
+      done(edgeHash)
+    }
+  } finally { gc() }
+  return { lines, edgeGroups }
+}
+Face.prototype.triangulation = function (index0 = 0) {
+  const [r, gc] = localGC()
+  try {
+    const oc = this.oc
+    const aLocation = r(new oc.TopLoc_Location_1())
+    const triangulation = r(oc.BRep_Tool.Triangulation(this.wrapped, aLocation, 0))
+    if (triangulation.IsNull()) return null
+    const transformation = r(aLocation.Transformation())
+    const tri = triangulation.get()
+    const nbNodes = tri.NbNodes()
+    const vertices = new Array(nbNodes * 3)
+    for (let i = 1; i <= nbNodes; i++) {
+      const p = r(r(tri.Node(i)).Transformed(transformation))
+      vertices[(i - 1) * 3] = p.X(); vertices[(i - 1) * 3 + 1] = p.Y(); vertices[(i - 1) * 3 + 2] = p.Z()
+    }
+    const normalsArray = r(new oc.TColgp_Array1OfDir_2(1, nbNodes))
+    const pc = r(new oc.Poly_Connect_2(triangulation))
+    oc.StdPrs_ToolTriangulatedShape.Normal(this.wrapped, pc, normalsArray)
+    const verticesNormals = new Array(normalsArray.Length() * 3)
+    for (let i = normalsArray.Lower(); i <= normalsArray.Upper(); i++) {
+      const d = r(r(normalsArray.Value(i)).Transformed(transformation))
+      verticesNormals[(i - 1) * 3] = d.X(); verticesNormals[(i - 1) * 3 + 1] = d.Y(); verticesNormals[(i - 1) * 3 + 2] = d.Z()
+    }
+    const backward = this.orientation === 'backward'
+    const nbTriangles = tri.NbTriangles()
+    const trianglesIndexes = new Array(nbTriangles * 3)
+    for (let nt = 1; nt <= nbTriangles; nt++) {
+      const t = r(tri.Triangle(nt))
+      let n1 = t.Value(1), n2 = t.Value(2)
+      const n3 = t.Value(3)
+      if (backward) { const tmp = n1; n1 = n2; n2 = tmp }
+      trianglesIndexes[(nt - 1) * 3] = n1 - 1 + index0; trianglesIndexes[(nt - 1) * 3 + 1] = n2 - 1 + index0; trianglesIndexes[(nt - 1) * 3 + 2] = n3 - 1 + index0
+    }
+    return { vertices, trianglesIndexes, verticesNormals }
+  } finally { gc() }
+}
+
 // Stateful shape store — keyed by solidId so cutouts can subtract directly
 const shapeStore = new Map()
+// A body replaced in the store (each cut, fillet, edit…) is freed only once NO
+// job is running: jobs overlap (a Join awaits the helper engine), and one may
+// still hold the old body. Left to replicad's finalizer it was almost never
+// freed — the worker's JS heap stays tiny while OCC's grows — so 100 one-at-a-
+// time holes kept 100 old bodies (~430 MB). Always store through storeShape.
+let activeJobs = 0
+const retired = []
+function storeShape(id, shape) {
+  const old = shapeStore.get(id)
+  shapeStore.set(id, shape)
+  if (old && old !== shape) retired.push(old)
+}
+function freeRetired() {
+  if (!retired.length) return
+  const live = new Set(shapeStore.values())   // the same object can sit under two ids
+  for (const s of retired.splice(0)) if (!live.has(s)) { try { s.delete() } catch { /* already freed */ } }
+}
+const freeShapes = list => { for (const s of [list].flat()) if (s) { try { s.delete() } catch { /* already freed */ } } }
 
 // gzip + base64 for the project snapshots (a B-rep is large, repetitive text).
 async function gzipToBase64(text) {
@@ -1884,6 +2022,7 @@ self.onmessage = async function(e) {
   }
   const { type, id, params } = e.data
   let softenInfo = null
+  activeJobs++
   try {
     // Project snapshots — the finished B-rep of each body, saved next to the feature
     // recipe so a reopened project skips replaying every feature (see saveLoad.js).
@@ -1903,7 +2042,10 @@ self.onmessage = async function(e) {
     // Replay harness: the fallback log since the last call, and a clean slate
     // between projects (every stored shape freed).
     if (type==='takeDiagnostics') {
-      self.postMessage({ type:'result', id, diagnostics: diagLog.splice(0) })
+      // memMb: the engine's WASM memory now (it only ever grows) — the stress test reads it.
+      let memMb = null
+      try { memMb = Math.round((getOC().HEAPU8?.length || 0) / 1048576) || null } catch { /* not exposed */ }
+      self.postMessage({ type:'result', id, diagnostics: diagLog.splice(0), memMb })
       return
     }
     if (type==='clearShapes') {
@@ -2020,7 +2162,7 @@ self.onmessage = async function(e) {
           if (!shape || shape.isNull) throw new Error('empty shape')
           const faces = shape.mesh({ tolerance:0.05, angularTolerance:30 })
           const edges = stripSeamEdges(shape, shape.meshEdges({ keepMesh:true }))
-          shapeStore.set(solidId, shape)
+          storeShape(solidId, shape)
           meshes.push({ solidId, faces, edges })
         } catch (err) {
           console.warn('[cadWorker] restore failed for', solidId, err)
@@ -2298,19 +2440,19 @@ self.onmessage = async function(e) {
     let joinSuspect = false    // joinShapes: the join check found missing material (App3D warns)
     if (type==='extrude'||type==='cutout') {
       shape = buildExtrude(params)
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else if (type==='revolve') {
       shape = buildRevolve(params)
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else if (type==='loft') {
       shape = buildLoft(params)
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else if (type==='sweep') {
       shape = buildSweep(params)
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else if (type==='spring') {
       shape = buildSpring(params)
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else if (type==='fillet3d') {
       // Edge-pick fillet: applies to whatever this solid currently looks like
       // (shapeStore holds cuts/prior fillets already baked in). edgePoints is
@@ -2377,7 +2519,7 @@ self.onmessage = async function(e) {
         analyzer.delete()
         if (!valid) throw new Error(`${opLabel} failed: radius too large for the selected edge(s) — try a smaller radius`)
       }
-      shapeStore.set(params.solidId, shape)
+      storeShape(params.solidId, shape)
     } else if (type==='softenAll') {
       // Auto-radius fillet of a whole body — see softenShape above.
       let base = shapeStore.get(params.solidId)
@@ -2391,7 +2533,7 @@ self.onmessage = async function(e) {
       if (!res.rounds.length) throw new Error('Soften failed: none of the edges could be rounded — try a smaller radius')
       shape = res.shape
       softenInfo = { rounds: res.rounds, total: res.total, skipped: res.skipped, leftover: res.leftover, timedOut: res.timedOut }
-      shapeStore.set(params.solidId, shape)
+      storeShape(params.solidId, shape)
     } else if (type==='shell3d') {
       // Face-pick shell: applies to whatever this solid currently looks like,
       // same shapeStore-or-cold-rebuild fallback fillet3d uses. facePoints is
@@ -2418,7 +2560,7 @@ self.onmessage = async function(e) {
         analyzer.delete()
         if (!valid) throw new Error('Shell failed: wall thickness too large for this geometry — try a smaller thickness')
       }
-      shapeStore.set(params.solidId, shape)
+      storeShape(params.solidId, shape)
     } else if (type==='subtract') {
       let base = shapeStore.get(params.baseSolidId)
       const fromStore = !!base
@@ -2480,7 +2622,8 @@ self.onmessage = async function(e) {
         for (const [label, remake] of ladder) {
           try {
             const tools = all.map(c => buildCutShape(clampCutDepth(isPlainCircleCut(c) ? remake(c) : c, params.base), base))
-            const out = cutTolerant(base, params.cuts ? tools : tools[0])
+            let out
+            try { out = cutTolerant(base, params.cuts ? tools : tools[0]) } finally { freeShapes(tools) }
             if (!cutResultUsable(out)) continue
             const vol = ocVolume(out.wrapped)
             const match = tried.find(t => Math.abs(t.vol - vol) <= Math.max(0.01 * Math.abs(vA - vol), 1e-4 * vA, 0.5))
@@ -2498,9 +2641,11 @@ self.onmessage = async function(e) {
           console.warn(`[cadWorker] circle cut failed as one full circle — cut it as ${tried[0].label} instead (no second form to confirm it)`)
           diag('circle cut re-cut (unconfirmed)', tried[0].label)
         }
+        for (const t of tried) if (t.out !== shape) freeShapes(t.out)
         if (!shape) throw new Error(`Step3-BOOL: ${e.message} | store=${fromStore}`, { cause: e })
       }
-      shapeStore.set(params.baseSolidId, shape)
+      freeShapes(cutShape)
+      storeShape(params.baseSolidId, shape)
     } else if (type==='mirrorShape') {
       // Mirroring a whole solid across a plane is this app's first
       // cross-solid dependency (a mirror-solid depends on its SOURCE solid's
@@ -2597,7 +2742,7 @@ self.onmessage = async function(e) {
         ? new Plane(params.plane.origin, params.plane.uAxis, params.plane.normal)
         : params.plane.planeId
       shape = base.mirror(mirrorPlane)
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else if (type==='joinShapes') {
       // Boolean-union several existing solids into one. Unlike mirrorShape,
       // trusting shapeStore here is safe rather than a shortcut: every member
@@ -2653,13 +2798,13 @@ self.onmessage = async function(e) {
           shape = cast(unifier.Shape())
           unifier.delete()
         }
-        if (params.solidId) shapeStore.set(params.solidId, shape)
+        if (params.solidId) storeShape(params.solidId, shape)
       } else {
       ;({ shape, suspect: joinSuspect } = await fuseJoinTimed(shapes, params.check))
       // Still invalid after fuseJoinTimed's exact redo (or no helper): the body
       // is kept and the app says so.
       if (!shapeIsValid(shape)) { joinFlawed = true; diag('join result invalid') }
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
       }
     } else if (type==='transformShape') {
       // Bakes a Move/Copy/Rotate's transform into the solid's actual OCC
@@ -2716,7 +2861,7 @@ self.onmessage = async function(e) {
         base = base.rotate(params.rotation.angleDeg, pivot, params.rotation.axis)
       }
       shape = params.position ? base.translate(params.position) : base
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else if (type==='importStep') {
       // A fresh user-initiated import and a cold-rebuild's re-import (via
       // buildBase's own stepText branch above) both end up here with the
@@ -2726,7 +2871,7 @@ self.onmessage = async function(e) {
       // replay at import time itself; cutouts/fillets added to it later go
       // through the normal subtract/fillet3d handlers same as any other solid.
       shape = await importSTEP(new Blob([params.stepText]))
-      if (params.solidId) shapeStore.set(params.solidId, shape)
+      if (params.solidId) storeShape(params.solidId, shape)
     } else {
       throw new Error(`Unknown: ${type}`)
     }
@@ -2745,6 +2890,9 @@ self.onmessage = async function(e) {
       diag('engine stopped', rawErr.slice(0, 120))
       self.postMessage({ type:'fatal', message: rawErr.slice(0, 200) })
     }
+  } finally {
+    activeJobs--
+    if (!activeJobs) freeRetired()
   }
 }
 

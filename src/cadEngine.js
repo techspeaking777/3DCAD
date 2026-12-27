@@ -18,7 +18,13 @@ class CadEngine {
     this._idCounter = 0
     this._stopped = false        // the worker died (see _markStopped) — every request fails at once
     this._stopListeners = new Set()
+    this._memMb = 0               // engine memory after its last job (worker 'mem' message)
+    this._memListeners = new Set()
   }
+
+  /** Calls fn(memMb) whenever the engine's memory grows; returns an unsubscribe function. */
+  onMemory(fn) { this._memListeners.add(fn); return () => this._memListeners.delete(fn) }
+  get memMb() { return this._memMb }
 
   // The worker can't go on (an uncaught error, or OCC out of memory / aborted):
   // fail every waiting request now instead of leaving the app on "Updating the
@@ -60,6 +66,12 @@ class CadEngine {
         }
 
         if (type === 'fatal') { this._markStopped(message || 'fatal'); return }
+
+        if (type === 'mem') {
+          this._memMb = e.data.memMb
+          for (const fn of this._memListeners) { try { fn(this._memMb) } catch { /* listener bug */ } }
+          return
+        }
 
         if (type === 'helperJob') {
           const worker = this._worker

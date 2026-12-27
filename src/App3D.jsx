@@ -8330,6 +8330,36 @@ const App3D = forwardRef(function App3D(props, ref) {
     location.reload()
   }
 
+  // Engine memory high (cadEngine onMemory): WASM memory never shrinks and stops
+  // the engine at its cap (2 GB; small computers run out sooner), so an amber bar
+  // offers a reload first — the recovery copy (with snapshots, the engine is
+  // still up) brings the work back on CONTINUE. Later hides it until another
+  // 300 MB is used.
+  const memLimitMb = useMemo(() => {
+    const test = import.meta.env.DEV && Number(localStorage['retrocad.memLimitTest'])   // dev: try the bar
+    if (test) return test
+    const gb = navigator.deviceMemory   // Chrome / Edge / Chromebooks; undefined elsewhere
+    return gb && gb <= 2 ? 400 : gb && gb <= 4 ? 700 : 1200
+  }, [])
+  const [memHigh, setMemHigh] = useState(0)          // MB when shown, 0 = hidden
+  const memLaterRef = useRef(0)
+  useEffect(() => cadEngine.onMemory(mb => {
+    if (mb >= memLimitMb && mb >= memLaterRef.current) setMemHigh(mb)
+  }), [memLimitMb])
+  async function reloadToFreeMemory() {
+    try {
+      if (features.length) {
+        let text = serializeProject(features, solids, props.getSheetData?.())
+        try {
+          const snaps = await collectShapeSnapshots(Infinity)
+          if (snaps?.length) text = serializeProject(features, solids, props.getSheetData?.(), snaps)
+        } catch { /* snapshots are only a cache */ }
+        await saveRecovery({ text, name: projectName, savedAt: Date.now(), features: features.length })
+      }
+    } catch { /* reload anyway */ }
+    location.reload()
+  }
+
   // Model health: re-measured whenever the bodies change while the panel is open.
   const healthSeqRef = useRef(0)
   useEffect(() => {
@@ -16587,6 +16617,19 @@ const App3D = forwardRef(function App3D(props, ref) {
           <span>The CAD engine stopped (the computer may be low on memory). Your work is kept — click Reload, then CONTINUE.</span>
           <button onClick={reloadAfterEngineStop} style={{flex:'none',background:'#fff',color:'#8c2a2a',border:'none',
             borderRadius:6,padding:'6px 14px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Reload</button>
+        </div>
+      )}
+
+      {memHigh > 0 && !engineStopped && !fileConflict && !cloudConflict && (
+        <div role="alert" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',
+          background:'#7a5a10',color:'#fff',padding:'10px 18px',borderRadius:8,maxWidth:'min(720px, 92vw)',
+          zIndex:10000,fontFamily:'monospace',fontSize:12,display:'flex',alignItems:'center',gap:12,
+          boxShadow:'0 4px 12px rgba(0,0,0,0.5)'}}>
+          <span>The CAD engine is using a lot of memory ({memHigh} MB). Save your work, then click Reload to free it — CONTINUE brings your model back.</span>
+          <button onClick={reloadToFreeMemory} style={{flex:'none',background:'#fff',color:'#7a5a10',border:'none',
+            borderRadius:6,padding:'6px 12px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Reload</button>
+          <button onClick={() => { memLaterRef.current = memHigh + 300; setMemHigh(0) }} style={{flex:'none',background:'transparent',color:'#fff',border:'1px solid #fff',
+            borderRadius:6,padding:'6px 12px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Later</button>
         </div>
       )}
 

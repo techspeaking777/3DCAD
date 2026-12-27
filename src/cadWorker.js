@@ -1980,6 +1980,15 @@ const shapeStore = new Map()
 // freed — the worker's JS heap stays tiny while OCC's grows — so 100 one-at-a-
 // time holes kept 100 old bodies (~430 MB). Always store through storeShape.
 let activeJobs = 0
+// Engine memory (MB) after each burst of work, so the app can warn before it
+// runs out (WASM memory never shrinks; the cap is 2 GB, less on small computers).
+let lastMemMb = 0
+function postMemory() {
+  try {
+    const mb = Math.round(getOC().HEAPU8.length / 1048576)
+    if (mb !== lastMemMb) { lastMemMb = mb; self.postMessage({ type:'mem', memMb: mb }) }
+  } catch { /* engine not up yet */ }
+}
 const retired = []
 function storeShape(id, shape) {
   const old = shapeStore.get(id)
@@ -2892,7 +2901,7 @@ self.onmessage = async function(e) {
     }
   } finally {
     activeJobs--
-    if (!activeJobs) freeRetired()
+    if (!activeJobs) { freeRetired(); postMemory() }
   }
 }
 

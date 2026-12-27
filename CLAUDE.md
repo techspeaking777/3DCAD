@@ -138,6 +138,7 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 - Cloud save: one class → always that class; several → dropdown incl. Personal. Every cloud write attaches a `captureThumbnail()` (null on failure, never blocks; skipping it wipes the stored one).
 - Teacher opening student work → feedback mode (`feedbackRef`): saves go to a NEW copy in the student's folder; the original is never overwritten.
 - `assertSameCloudAccount()` guards against another tab logging in as someone else.
+- **Connection drops**: every cloud request has a time limit (`fetchTimed`, 60 s; auth/classes 20 s) — saves queue, so a hung one blocked every later Save. No answer at all = `offline` (`OFFLINE_MSG`, never "log in again"); a failed autosave (`autosaveMsg.retry`) tries again on the `online` event and every 60 s (`autosaveRetryTick`).
 - **Save conflicts**: owner re-saves send `baseUpdatedAt` (`cloudBaseRef` = updated_at from the last load/save); the website PUT (`api/cad/projects/[id].ts`) answers 409 `conflict` if the project was saved since → `cloudConflict` bar (Save as a copy / Save over it = no base), cloud autosave off meanwhile. Either side alone behaves as before. Teacher feedback saves don't check. Manual cloud saves (Save, Save over it) queue on the same chain as autosave (`queueLocal`) — two in flight carried the same base and the second was refused. Dev test: `window.__cloudTest` {open, save, login} + a mocked fetch.
 
 ## Replay harness

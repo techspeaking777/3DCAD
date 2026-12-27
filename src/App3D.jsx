@@ -26,7 +26,7 @@ import { ShapeModeIcon } from './tools/ShapeModePanels.jsx'
 import { ensureIds, linkTwoPointDim, resolveDim, sameMeasure, dimLabelPoint, applyDimValue, dimClash, dimText, lockedLineIds } from './tools/sketchDims.js'
 import { orthoDimFromPoints } from './tools/dimGeometry.js'
 import { loadJSON, exportDXF, parseDXF, centreDxfResult, saveProjectAs, canPickSaveLocation, exportFaceDXF as writeFaceDXF, saveBlobAs, saveProjectFileAs, loadProjectFile, serializeProject, parseProjectData } from './tools/saveLoad.js'
-import { getAuthState, fetchMyClasses, saveNewCloudProject, updateCloudProject, loadCloudProject, updateStudentProject } from './tools/cloudSave.js'
+import { getAuthState, fetchMyClasses, saveNewCloudProject, updateCloudProject, loadCloudProject, updateStudentProject, OFFLINE_MSG } from './tools/cloudSave.js'
 import { detectProfiles, detectPath, buildSolid, openEnds } from './tools/extrudeMath.js'
 import { cadEngine } from './cadEngine.js'
 import ReplayPanel from './tools/ReplayPanel.jsx'
@@ -2079,6 +2079,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   const shortAccount = (email) => (email || '').replace(/@students.stem4schools.net$/, '')
   async function assertSameCloudAccount() {
     const s = await getAuthState()
+    if (s.offline) throw Object.assign(new Error(OFFLINE_MSG), { offline: true })
     if (!s.loggedIn) throw new Error("You're not logged in any more (or the connection dropped). Reload the page and log in again — use Save As to keep a local copy first.")
     if (cloudOwnerRef.current && s.email !== cloudOwnerRef.current) {
       throw new Error(`You're now logged in as ${shortAccount(s.email)}, but this project was saved by ${shortAccount(cloudOwnerRef.current)}. Reload the page to continue.`)
@@ -4116,6 +4117,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   const autosaveBaseRef=useRef({local:null,cloud:null})
   const autosaveChainRef=useRef(Promise.resolve())
   const [autosaveMsg,setAutosaveMsg]=useState(null)
+  const [autosaveRetryTick,setAutosaveRetryTick]=useState(0)
   useEffect(()=>{ props.onAutosaveStatus?.(autosaveOn ? autosaveMsg : null) },[autosaveOn,autosaveMsg])
   // Remember what a manual save just wrote, so autosave doesn't immediately
   // rewrite the identical file.
@@ -4147,7 +4149,7 @@ const App3D = forwardRef(function App3D(props, ref) {
           autosaveBaseRef.current[kind] = recipe
           setAutosaveMsg({ text: 'Autosaved ' + clock(), error: false })
         } catch (err) {
-          setAutosaveMsg({ text: err?.conflict ? 'Autosave paused — saved somewhere else' : 'Autosave paused — press Save', error: true })
+          setAutosaveMsg({ text: err?.conflict ? 'Autosave paused — saved somewhere else' : err?.offline ? 'No connection — autosave will try again' : 'Autosave paused — press Save', error: true, retry: !err?.conflict })
         }
       })
     }
@@ -4169,7 +4171,16 @@ const App3D = forwardRef(function App3D(props, ref) {
       timers.push(setTimeout(() => run('cloud', async data => { await assertSameCloudAccount(); return writeCloud(id, withThumbnail(JSON.parse(data))) }), 10000))
     }
     return () => timers.forEach(clearTimeout)
-  },[features,solids,autosaveOn,showSplash,cloudConflict,fileConflict])
+  },[features,solids,autosaveOn,showSplash,cloudConflict,fileConflict,autosaveRetryTick])
+  // A failed autosave (Wi-Fi dropped) tries again by itself: when the browser
+  // says it's back online, and every 60 s meanwhile — not only on the next edit.
+  useEffect(()=>{
+    if (!autosaveMsg?.retry) return
+    const again = () => setAutosaveRetryTick(n => n + 1)
+    const t = setInterval(again, 60000)
+    window.addEventListener('online', again)
+    return () => { clearInterval(t); window.removeEventListener('online', again) }
+  },[autosaveMsg])
 
   // Recovery copy (tools/recovery.js): always on, saved or not, a few seconds
   // after the model changes. An empty project never overwrites it, so New by

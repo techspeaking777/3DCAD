@@ -34,12 +34,22 @@ async function readErrorMessage(res, err) {
 // verbatim. Normalizing both into one friendly message here means callers'
 // setCadError/setLoadError handling never has to special-case which kind of
 // failure it was.
+// Every request has a time limit: one that hangs (a school proxy, Wi-Fi that
+// dropped mid-upload) would otherwise never finish — and saves queue behind each
+// other (App3D queueLocal), so one stuck autosave would block every later Save.
+export const OFFLINE_MSG = "No connection — your work is kept on this computer. It will save when the connection is back."
+const REQUEST_LIMIT_MS = 60000
+function fetchTimed(url, opts = {}, limitMs = REQUEST_LIMIT_MS) {
+  const ctl = new AbortController()
+  const t = setTimeout(() => ctl.abort(), limitMs)
+  return fetch(url, { ...opts, signal: ctl.signal }).finally(() => clearTimeout(t))
+}
 async function request(url, opts) {
   let res
   try {
-    res = await fetch(url, opts)
+    res = await fetchTimed(url, opts)
   } catch {
-    throw new Error("Couldn't reach the server — check your connection")
+    throw Object.assign(new Error(OFFLINE_MSG), { offline: true })
   }
   if (!res.ok) { const err = new Error(); err.status = res.status; err.message = await readErrorMessage(res, err); throw err }
   return res
@@ -48,18 +58,18 @@ async function request(url, opts) {
 /** {loggedIn, email?} — never throws; treats any failure as logged-out. */
 export async function getAuthState() {
   try {
-    const res = await fetch(`${BASE}/auth/me`)
+    const res = await fetchTimed(`${BASE}/auth/me`, {}, 20000)
     if (!res.ok) return { loggedIn: false }
     return await res.json()
   } catch {
-    return { loggedIn: false }
+    return { loggedIn: false, offline: true }   // no answer at all: the connection, not the login
   }
 }
 
 /** [{id, name, role:'teacher'|'student'}] — never throws; [] on any failure. */
 export async function fetchMyClasses() {
   try {
-    const res = await fetch(`${BASE}/classroom/my-classes`)
+    const res = await fetchTimed(`${BASE}/classroom/my-classes`, {}, 20000)
     if (!res.ok) return []
     return await res.json()
   } catch {

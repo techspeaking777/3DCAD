@@ -26,8 +26,8 @@ const TIPS = [
   'Press Fit to zoom out and see your whole model.',
 ]
 
-// CONTINUE (first, picked by default) brings back the recovery copy — the last
-// model worked on in this browser (tools/recovery.js), saved or not.
+// CONTINUE brings back the recovery copy (tools/recovery.js) — this tab's own
+// last model, else the newest; a second CONTINUE row offers another tab's.
 function ago(ms) {
   const m = Math.round((Date.now() - ms) / 60000)
   if (m < 1) return 'just now'
@@ -38,10 +38,13 @@ function ago(ms) {
   return d + (d === 1 ? ' day ago' : ' days ago')
 }
 
-export default function SplashScreen({ onChoose, recovery }) {
-  const OPTIONS = useMemo(() => recovery
-    ? [{ id: 'continue', label: 'CONTINUE', sub: 'Last model' + (recovery.name ? ' · ' + recovery.name.replace(/\.trc$/i, '') : '') + ' · ' + ago(recovery.savedAt) }, ...BASE_OPTIONS]
-    : BASE_OPTIONS, [recovery])
+const recoverySub = (lead, r) => lead + (r.name ? ' · ' + r.name.replace(/\.trc$/i, '') : '') + ' · ' + ago(r.savedAt)
+export default function SplashScreen({ onChoose, recoveries = [] }) {
+  const OPTIONS = useMemo(() => [
+    ...(recoveries[0] ? [{ id: 'continue', label: 'CONTINUE', sub: recoverySub('Last model', recoveries[0]) }] : []),
+    ...(recoveries[1] ? [{ id: 'continue2', label: 'CONTINUE', sub: recoverySub('Other tab', recoveries[1]) }] : []),
+    ...BASE_OPTIONS,
+  ], [recoveries])
   // Selection is kept by id (CONTINUE arrives a moment after first paint and
   // shifts the rows). New stays the default: on a shared computer a stray
   // click must not open someone else's last model.

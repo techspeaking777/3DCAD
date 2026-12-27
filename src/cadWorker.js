@@ -128,6 +128,15 @@ async function fuseJoinTimed(shapes, check) {
     for (const d of r.diags || []) diag(d.kind, d.detail)
     if (r.error) throw new Error(r.error)
     let shape = deserializeShape(r.data), suspect = false
+    // An invalid result (zz-tyre-grousers: grouser tubes crossing a side wall at
+    // its rim left holes touching the outline) is redone exact, then 0.01 mm
+    // fuzzy, in the helper; kept only if sound (redoJoinExact). Old joins too —
+    // the invalid body was never right (its volume was off as well).
+    if (!shapeIsValid(shape)) {
+      const x = await askHelper({ type:'joinExact', params:{ shapes:data }, limitMs: JOIN_CHECK_LIMIT_MS })
+      if (x.data) { diag('join invalid — redone exact', x.fuzzy ? 'fuzzy ' + x.fuzzy : ''); shape.delete(); shape = deserializeShape(x.data); return { shape, suspect } }
+      diag('join exact redo failed', x.timedOut ? 'timed out' : '')
+    }
     if (check && !safe) {
       const c = await askHelper({ type:'joinCheck', params:{ shapes:data, result:r.data }, limitMs: JOIN_CHECK_LIMIT_MS })
       if (c.retry) { diag('join exact retry'); shape.delete(); shape = deserializeShape(c.retry) }
@@ -188,6 +197,30 @@ function checkJoin(shapes, result) {
     exact.delete()
     if (tidy !== exact) tidy.delete()
   }
+}
+// The join redone exact (then 0.01 mm fuzzy) — one valid solid whose volume
+// fits its parts, tidied, mesh sound (same bar as checkJoin's retry). Returns
+// { data (serialized), fuzzy } or {} when neither passes. Runs in the helper.
+function redoJoinExact(shapes) {
+  const vols = shapes.map(s => ocVolume(s.wrapped))
+  const vMax = Math.max(...vols), vSum = vols.reduce((a, b) => a + b, 0)
+  const inBounds = v => v >= vMax - joinVolTol(vMax) && v <= vSum + joinVolTol(vSum)
+  for (const fuzzy of [0, 0.01]) {
+    let raw, tidy
+    try {
+      raw = shapes.reduce((a, b) => fuseOnce(a, b, fuzzy, false))
+      if ([...raw._iterTopo('solid')].length !== 1) continue
+      const v = ocVolume(raw.wrapped)
+      if (!inBounds(v)) continue
+      try { tidy = unifiedCopy(raw) } catch { try { tidy = unifiedCopy(raw, false) } catch { tidy = raw } }
+      if (shapeIsValid(tidy) && Math.abs(ocVolume(tidy.wrapped) - v) <= joinVolTol(v) && meshIsSound(tidy)) return { data: tidy.serialize(), fuzzy }
+    } catch { /* try the next setting */ }
+    finally {
+      if (tidy && tidy !== raw) { try { tidy.delete() } catch { /* freed */ } }
+      if (raw) { try { raw.delete() } catch { /* freed */ } }
+    }
+  }
+  return {}
 }
 function fuseOnce(a, b, fuzzy, simplify) {
   const [r, gc] = localGC()
@@ -1952,6 +1985,14 @@ self.onmessage = async function(e) {
       self.postMessage({ type:'result', id, joined: { ...joined, diags: diagLog.splice(0) } })
       return
     }
+    if (type==='joinExact') {
+      const shapes = params.shapes.map(t => deserializeShape(t))
+      let joined
+      try { joined = redoJoinExact(shapes) } catch (err) { joined = { error: String(err?.message || err) } }
+      finally { for (const s of shapes) { try { s.delete() } catch { /* already freed */ } } }
+      self.postMessage({ type:'result', id, joined })
+      return
+    }
     if (type==='joinCheck') {
       const shapes = params.shapes.map(t => deserializeShape(t)), result = deserializeShape(params.result)
       let check
@@ -2615,15 +2656,8 @@ self.onmessage = async function(e) {
         if (params.solidId) shapeStore.set(params.solidId, shape)
       } else {
       ;({ shape, suspect: joinSuspect } = await fuseJoinTimed(shapes, params.check))
-      // A join can come back as ONE solid that is still broken — a hole in its
-      // skin (zz-tyre-grousers.trc: a tyre + a projected sweep + 9 Pattern
-      // copies of it; a back face went missing). Each grouser joins the tyre
-      // fine alone and in any pair; it breaks from the 7th on, in any order.
-      // The same 10 grousers REBUILT as sweeps from a rotated path join fine,
-      // so it's the rotated copies piling up, not the shapes. Tried and
-      // dropped: all at once, looser, untidied, deep copies, sinking the path
-      // 0.2 mm (an exact fuse ran for minutes). So the body is kept and the
-      // app says so.
+      // Still invalid after fuseJoinTimed's exact redo (or no helper): the body
+      // is kept and the app says so.
       if (!shapeIsValid(shape)) { joinFlawed = true; diag('join result invalid') }
       if (params.solidId) shapeStore.set(params.solidId, shape)
       }

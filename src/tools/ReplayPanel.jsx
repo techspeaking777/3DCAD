@@ -44,6 +44,7 @@ function ownProblems(r) {
   for (const d of r.fallbacks || []) if (d.kind !== 'slow step') kinds[d.kind] = (kinds[d.kind] || 0) + 1
   for (const [k, n] of Object.entries(kinds)) p.push(['amber', `fallback: ${k}${n > 1 ? ' ×' + n : ''}`])
   if (r.totalMs > SLOW_MS) p.push(['amber', `slow: ${(r.totalMs / 1000).toFixed(1)} s`])
+  p.push(...(r.drawing?.problems || []))
   return p
 }
 
@@ -70,6 +71,11 @@ function vsBaseline(r, b) {
     if (y.valid && !x.valid) out.push(['red', `${x.name}: became invalid`])
     if (!y.valid && x.valid) out.push(['green', `${x.name}: now valid`])
     if (x.faces !== y.faces) out.push([x.faces < y.faces ? 'green' : 'amber', `${x.name}: faces ${y.faces} → ${x.faces}`])
+  }
+  // Drawing sheet: any count change (entities, or what the DXF holds) is a regression.
+  if (b.drawing && !r.drawing) out.push(['red', 'drawing check no longer runs'])
+  if (b.drawing && r.drawing) for (const [k, v] of Object.entries(b.drawing.counts || {})) {
+    if (r.drawing.counts?.[k] !== v) out.push(['red', `drawing ${k}: ${v} → ${r.drawing.counts?.[k]}`])
   }
   if (r.totalMs > 2 * b.totalMs && r.totalMs > 1000) out.push(['amber', `slower: ${(b.totalMs / 1000).toFixed(1)} → ${(r.totalMs / 1000).toFixed(1)} s`])
   const kindsThen = new Set((b.fallbacks || []).map(d => d.kind))

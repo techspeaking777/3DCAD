@@ -17,9 +17,10 @@
 
 const BASE = '/api'
 
-async function readErrorMessage(res) {
+async function readErrorMessage(res, err) {
   try {
     const body = await res.json()
+    if (body?.conflict) err.conflict = true   // 409: saved somewhere else since (updateCloudProject's baseUpdatedAt)
     return body?.error || `Request failed (${res.status})`
   } catch {
     return `Request failed (${res.status})`
@@ -40,7 +41,7 @@ async function request(url, opts) {
   } catch {
     throw new Error("Couldn't reach the server — check your connection")
   }
-  if (!res.ok) throw new Error(await readErrorMessage(res))
+  if (!res.ok) { const err = new Error(); err.status = res.status; err.message = await readErrorMessage(res, err); throw err }
   return res
 }
 
@@ -82,12 +83,16 @@ export async function saveNewCloudProject(name, classId, dataObj) {
   return res.json()
 }
 
-/** Overwrites an existing saved project (re-save semantics, like a local file's existing handle). */
-export async function updateCloudProject(id, name, dataObj) {
+/**
+ * Overwrites an existing saved project (re-save semantics, like a local file's existing handle).
+ * `baseUpdatedAt` = the updated_at this tab last loaded/saved: if the project was saved
+ * since (another tab or computer) the server refuses (err.conflict). Leave it out to save over.
+ */
+export async function updateCloudProject(id, name, dataObj, baseUpdatedAt) {
   const res = await request(`${BASE}/cad/projects/${encodeURIComponent(id)}`, {
     method: 'PUT',
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify({ name, data: dataObj }),
+    body: JSON.stringify({ name, data: dataObj, ...(baseUpdatedAt ? { baseUpdatedAt } : {}) }),
   })
   return res.json()
 }

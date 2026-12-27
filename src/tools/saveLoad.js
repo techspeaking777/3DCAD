@@ -243,9 +243,9 @@ const PROJECT_FORMAT_VERSION = 1
 // circle cuts are re-cut as true arcs, not a 96-gon; v3: a spline is ONE B-spline
 // edge, not a Bezier per span; v4: a closed spline is a closed curve, not open +
 // a straight closing line; v5: features made before that build the old way —
-// markLegacySplines) — older cached shapes are
+// markLegacySplines; v6: a join that came out invalid is redone exact) — older cached shapes are
 // then ignored once and every body is rebuilt from its features on next open.
-const SNAPSHOT_FORMAT_VERSION = 5
+const SNAPSHOT_FORMAT_VERSION = 6
 
 // A hash of the features that decide the geometry — not their name, colour or hidden
 // flag (those change without touching a shape). Works on the plain objects as saved,
@@ -499,6 +499,10 @@ function dxfSolid(p, layer) {
 // plain lines, arcs and filled arrows on a DIMENSIONS layer (from the same
 // dimGeometry primitives the canvas and PDF draw).
 export function exportDXF(lines, circles, arcs, splines=[], filename='drawing.dxf', opts={}) {
+  dlText(filename, buildDXF(lines, circles, arcs, splines, opts), 'application/dxf')
+}
+// The DXF text exportDXF downloads (the replay harness reads it back — drawingCheck.js).
+export function buildDXF(lines, circles, arcs, splines=[], opts={}) {
   const mm   = px => pxToMm(px)
   const fy   = y  => -mm(y)
   const mmPt = p  => ({x:mm(p.x), y:fy(p.y)})
@@ -557,8 +561,7 @@ export function exportDXF(lines, circles, arcs, splines=[], filename='drawing.dx
     '0\nSECTION\n2\nENTITIES\n' +
     entities +
     '0\nENDSEC\n0\nEOF\n'
-
-  dlText(filename, dxf, 'application/dxf')
+  return dxf
 }
 
 // Writes a DXF for a solid face exported straight from its real OCC geometry

@@ -44,7 +44,8 @@ import SaveAsPanel from './tools/SaveAsPanel.jsx'
 import CloudSavePanel from './tools/CloudSavePanel.jsx'
 import CloudOpenPanel from './tools/CloudOpenPanel.jsx'
 import SplashScreen from './SplashScreen.jsx'
-import { saveRecovery, loadRecovery } from './tools/recovery.js'
+import { saveRecovery, loadRecoveries } from './tools/recovery.js'
+import { sheetHasContent, checkDrawingSheet, sheetsDiffer } from './tools/drawingCheck.js'
 import { useDraggablePanel, DragHandle } from './tools/useDraggablePanel.jsx'
 import {
   IconLine, IconRect, IconRectCentre, IconArc3, IconCircle, IconTrim, IconDelete, IconExtend, IconCorner, IconOffset,
@@ -2109,9 +2110,43 @@ const App3D = forwardRef(function App3D(props, ref) {
   function setFeedback(fb) { feedbackRef.current = fb; setFeedbackStudent(fb ? fb.studentName : null) }
   // Single place every cloud re-save goes through, so a teacher's save of a
   // student's drawing takes the staff route instead of the owner-only PUT.
-  const writeCloud = (id, dataObj) => feedbackRef.current
-    ? updateStudentProject(feedbackRef.current.studentId, id, undefined, dataObj)
-    : updateCloudProject(id, undefined, dataObj)
+  // Owner saves carry the updated_at this tab last saw (cloudBaseRef); the server
+  // refuses one made over a newer save from elsewhere → the conflict bar
+  // (cloudConflict). `force` = "Save over it".
+  const writeCloud = async (id, dataObj, force = false) => {
+    if (feedbackRef.current) return updateStudentProject(feedbackRef.current.studentId, id, undefined, dataObj)
+    try {
+      const r = await updateCloudProject(id, undefined, dataObj, force ? undefined : cloudBaseRef.current || undefined)
+      if (r?.updated_at) cloudBaseRef.current = r.updated_at
+      return r
+    } catch (err) {
+      if (err.conflict) { cloudConflictRef.current = true; setCloudConflict(true) }
+      throw err
+    }
+  }
+  const cloudBaseRef = useRef(null)
+  const [cloudConflict, setCloudConflict] = useState(false)
+  const cloudConflictRef = useRef(false)
+  function clearCloudConflict() { cloudConflictRef.current = false; setCloudConflict(false) }
+  async function cloudSaveOver() {
+    clearCloudConflict()
+    try {
+      const dataObj = JSON.parse(serializeProject(features, solids, props.getSheetData?.(), await collectShapeSnapshots(CLOUD_SNAPSHOT_BUDGET).catch(() => null)))
+      await assertSameCloudAccount()
+      await writeCloud(cloudProjectIdRef.current, withThumbnail(dataObj), true)
+      markSaved('cloud')
+      flashSaved('Saved to your account')
+    } catch (err) {
+      setCadError('Cloud save failed: ' + friendlyCloudError(err))
+      setTimeout(() => setCadError(null), 6000)
+    }
+  }
+  function cloudSaveAsCopy() {
+    clearCloudConflict()
+    cloudProjectIdRef.current = null; cloudBaseRef.current = null
+    autosaveBaseRef.current.cloud = null
+    handleCloudSaveClick()
+  }
 
   // ── CAD engine (replicad + OpenCascade) ──
   const [occReady, setOccReady] = useState(false)
@@ -3800,8 +3835,20 @@ const App3D = forwardRef(function App3D(props, ref) {
     const fallbacks = (await cadEngine.takeDiagnostics()).diagnostics
     const nameOf = id => data.features.find(f => f.solidId === id && f.type === 'extrude' && !f.joinedInto)?.name || 'Body'
     const broken = [...brokenRef.current].map(([id, reason]) => ({ name: data.features.find(f => f.id === id)?.name || String(id), reason }))
+    // Drawing sheet (tools/drawingCheck.js): file round trip, DXF, dimensions —
+    // then into the live Drawing tab and back out.
+    let drawing
+    if (sheetHasContent(data.sheet)) {
+      drawing = checkDrawingSheet(data.sheet)
+      if (props.onSheetLoaded && props.getSheetData) {
+        props.onSheetLoaded(data.sheet)
+        await new Promise(r => setTimeout(r, 80))
+        const d = sheetsDiffer(data.sheet, props.getSheetData())
+        if (d) drawing.problems.push(['red', 'Drawing tab restore: ' + d])
+      }
+    }
     return { totalMs, featureCount: data.features.length, rebuilt: report.features, broken,
-      bodies: health.map(h => ({ ...h, name: nameOf(h.solidId) })), fallbacks }
+      bodies: health.map(h => ({ ...h, name: nameOf(h.solidId) })), fallbacks, ...(drawing ? { drawing } : {}) }
   }
 
   // A lesson's starter file (public/lessons/…): our finished copy of the last part, opened
@@ -3809,6 +3856,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   // Dev: the project's recipe as saved text (how the lesson starter files are made).
   if (import.meta.env.DEV) window.__projectText = () => serializeProject(features, solids, props.getSheetData?.())
   // Dev: open a project from its text (tests reproduce a user's file).
+  // Dev: drive cloud open/save against a mocked fetch (save-conflict test).
+  if (import.meta.env.DEV) window.__cloudTest = { open: handleCloudProjectPicked, save: handleCloudSaveClick, login: () => setCloudLoggedIn(true) }
   if (import.meta.env.DEV) window.__openProjectText = text => { resetAllToolState(); return applyLoadedProject(parseProjectData(JSON.parse(text))) }
   // Dev round-trip test: the project as a real Save writes it (snapshots included), the replay
   // harness, and every body's measurements (volume, faces, edges, validity) for comparing.
@@ -3932,11 +3981,11 @@ const App3D = forwardRef(function App3D(props, ref) {
         const dataObj = JSON.parse(serializeProject(features, solids, props.getSheetData?.(), await collectShapeSnapshots(CLOUD_SNAPSHOT_BUDGET).catch(() => null)))
         await assertSameCloudAccount()
         await writeCloud(cloudProjectIdRef.current, withThumbnail(dataObj))
+        clearCloudConflict()
         markSaved('cloud')
         flashSaved(feedbackRef.current ? `Saved to ${feedbackRef.current.studentName}'s folder` : 'Saved to your account')
       } catch (err) {
-        setCadError('Cloud save failed: ' + friendlyCloudError(err))
-        setTimeout(() => setCadError(null), 6000)
+        if (!err.conflict) { setCadError('Cloud save failed: ' + friendlyCloudError(err)); setTimeout(() => setCadError(null), 6000) }
       }
       return
     }
@@ -3956,6 +4005,8 @@ const App3D = forwardRef(function App3D(props, ref) {
         ? await updateStudentProject(fb.studentId, fb.sourceId, undefined, withThumbnail(dataObj))
         : await saveNewCloudProject(name, classId, withThumbnail(dataObj))
       cloudProjectIdRef.current = saved.id
+      cloudBaseRef.current = fb ? null : saved.updated_at || null
+      clearCloudConflict()
       cloudOwnerRef.current = who.loggedIn ? who.email : null
       markSaved('cloud')
       if (!fb) updateProjectName(name)
@@ -3980,7 +4031,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   async function handleCloudProjectPicked(id) {
     setCloudOpenOpen(false)
     try {
-      const { data, name, owner_id, owner_name } = await loadCloudProject(id)
+      const { data, name, owner_id, owner_name, updated_at } = await loadCloudProject(id)
       const projectData = parseProjectData(data)
       resetAllToolState()
       projectFileHandleRef.current = null
@@ -3997,6 +4048,8 @@ const App3D = forwardRef(function App3D(props, ref) {
         setFeedback(null)
         cloudProjectIdRef.current = id
       }
+      cloudBaseRef.current = owner_name ? null : updated_at || null
+      clearCloudConflict()
       updateProjectName(name)
     } catch (err) {
       setLoadError(err.message || 'Could not open project')
@@ -4027,7 +4080,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   }
   useEffect(()=>{
     if (!autosaveOn || showSplash) return
-    const hasFile = !!projectFileHandleRef.current, hasCloud = !!cloudProjectIdRef.current
+    const hasFile = !!projectFileHandleRef.current, hasCloud = !!cloudProjectIdRef.current && !cloudConflict
     if (!hasFile && !hasCloud) return
     const clock = () => new Date().toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })
     // Each timer serializes at fire time (not on every change — solids churn
@@ -4049,8 +4102,8 @@ const App3D = forwardRef(function App3D(props, ref) {
           await write(data)
           autosaveBaseRef.current[kind] = recipe
           setAutosaveMsg({ text: 'Autosaved ' + clock(), error: false })
-        } catch {
-          setAutosaveMsg({ text: 'Autosave paused — press Save', error: true })
+        } catch (err) {
+          setAutosaveMsg({ text: err?.conflict ? 'Autosave paused — saved somewhere else' : 'Autosave paused — press Save', error: true })
         }
       })
     }
@@ -4066,14 +4119,14 @@ const App3D = forwardRef(function App3D(props, ref) {
       timers.push(setTimeout(() => run('cloud', async data => { await assertSameCloudAccount(); return writeCloud(id, withThumbnail(JSON.parse(data))) }), 10000))
     }
     return () => timers.forEach(clearTimeout)
-  },[features,solids,autosaveOn,showSplash])
+  },[features,solids,autosaveOn,showSplash,cloudConflict])
 
   // Recovery copy (tools/recovery.js): always on, saved or not, a few seconds
   // after the model changes. An empty project never overwrites it, so New by
   // mistake still leaves the last work to CONTINUE on the next start screen.
-  const [recovery,setRecovery]=useState(null)
+  const [recoveries,setRecoveries]=useState([])   // [this tab's / newest copy, another model?]
   const recoveryLastRef=useRef(null)
-  useEffect(()=>{ loadRecovery().then(setRecovery) },[])
+  useEffect(()=>{ loadRecoveries().then(setRecoveries) },[])
   useEffect(()=>{
     if (showSplash || !features.length) return
     const t = setTimeout(async () => {
@@ -4090,8 +4143,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     }, 3000)
     return () => clearTimeout(t)
   },[features,solids,showSplash])
-  async function continueRecovery() {
-    const rec = recovery
+  async function continueRecovery(rec) {
     if (!rec) return
     try {
       const projectData = parseProjectData(JSON.parse(rec.text))
@@ -16449,10 +16501,11 @@ const App3D = forwardRef(function App3D(props, ref) {
     >
 
       {showSplash && (
-        <SplashScreen recovery={recovery} onChoose={which => {
+        <SplashScreen recoveries={recoveries} onChoose={which => {
           setShowSplash(false)
           if (which === 'open') loadProjectFileRef.current?.click()
-          if (which === 'continue') continueRecovery()
+          if (which === 'continue') continueRecovery(recoveries[0])
+          if (which === 'continue2') continueRecovery(recoveries[1])
         }} />
       )}
 
@@ -16495,6 +16548,19 @@ const App3D = forwardRef(function App3D(props, ref) {
           <span>The CAD engine stopped (the computer may be low on memory). Your work is kept — click Reload, then CONTINUE.</span>
           <button onClick={reloadAfterEngineStop} style={{flex:'none',background:'#fff',color:'#8c2a2a',border:'none',
             borderRadius:6,padding:'6px 14px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Reload</button>
+        </div>
+      )}
+
+      {cloudConflict && !engineStopped && (
+        <div role="alert" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',
+          background:'#7a4a10',color:'#fff',padding:'10px 18px',borderRadius:8,maxWidth:'min(720px, 92vw)',
+          zIndex:10000,fontFamily:'monospace',fontSize:12,display:'flex',alignItems:'center',gap:12,
+          boxShadow:'0 4px 12px rgba(0,0,0,0.5)'}}>
+          <span>This project was saved from another tab or computer after you opened it. Your work here is safe — choose how to save it.</span>
+          <button onClick={cloudSaveAsCopy} style={{flex:'none',background:'#fff',color:'#7a4a10',border:'none',
+            borderRadius:6,padding:'6px 12px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Save as a copy</button>
+          <button onClick={cloudSaveOver} style={{flex:'none',background:'transparent',color:'#fff',border:'1px solid #fff',
+            borderRadius:6,padding:'6px 12px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Save over it</button>
         </div>
       )}
 

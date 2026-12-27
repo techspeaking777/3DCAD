@@ -2155,15 +2155,31 @@ const App3D = forwardRef(function App3D(props, ref) {
   const [occReady, setOccReady] = useState(false)
   const [occLoading, setOccLoading] = useState(true)
 
+  // 'slow' = not ready after ENGINE_SLOW_MS (big download on a busy or filtered
+  // school network), 'failed' = the engine files didn't load at all.
+  const [engineLoadProblem, setEngineLoadProblem] = useState(null)
+
   useEffect(() => {
+    // dev: localStorage['retrocad.engineLoadTest'] = 'slow' (acts as never ready) or 'fail'
+    const test = import.meta.env.DEV ? localStorage['retrocad.engineLoadTest'] : null
+    const ENGINE_SLOW_MS = test === 'slow' ? 2000 : 30000
+    let done = false
+    const slow = setTimeout(() => { if (!done) setEngineLoadProblem('slow') }, ENGINE_SLOW_MS)
     // Start loading OpenCascade in the background immediately on mount
     cadEngine._ensureWorker().then(() => {
+      if (test === 'fail') throw new Error('test: engine load failed')
+      if (test === 'slow') return
+      done = true
       setOccReady(true)
       setOccLoading(false)
+      setEngineLoadProblem(null)
     }).catch(err => {
       console.error('OCC failed to load:', err)
+      done = true
       setOccLoading(false)
+      setEngineLoadProblem('failed')
     })
+    return () => clearTimeout(slow)
   }, [])
   // features: ordered list of {type:'sketch'|'extrude', id, name, ...}
   // sketches hold their own geometry; working arrays are the active sketch buffer
@@ -16655,6 +16671,19 @@ const App3D = forwardRef(function App3D(props, ref) {
           <span>The CAD engine stopped (the computer may be low on memory). Your work is kept — click Reload, then CONTINUE.</span>
           <button onClick={reloadAfterEngineStop} style={{flex:'none',background:'#fff',color:'#8c2a2a',border:'none',
             borderRadius:6,padding:'6px 14px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Reload</button>
+        </div>
+      )}
+
+      {engineLoadProblem && !engineStopped && (
+        <div role="alert" style={{position:'fixed',top:16,left:'50%',transform:'translateX(-50%)',
+          background: engineLoadProblem === 'failed' ? '#8c2a2a' : '#7a5a10',color:'#fff',padding:'10px 18px',borderRadius:8,maxWidth:'min(720px, 92vw)',
+          zIndex:10000,fontFamily:'monospace',fontSize:12,display:'flex',alignItems:'center',gap:12,
+          boxShadow:'0 4px 12px rgba(0,0,0,0.5)'}}>
+          <span>{engineLoadProblem === 'failed'
+            ? `The 3D engine couldn't load — your school network may be blocking it. Click Reload; if it keeps happening, ask your teacher or IT to allow ${location.hostname || 'this site'}.`
+            : `The 3D engine is still loading… On a busy school network this can take a minute. If it never loads, the network may be blocking it — ask your teacher or IT to allow ${location.hostname || 'this site'}.`}</span>
+          <button onClick={reloadAfterEngineStop} style={{flex:'none',background:'#fff',color: engineLoadProblem === 'failed' ? '#8c2a2a' : '#7a5a10',border:'none',
+            borderRadius:6,padding:'6px 12px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Reload</button>
         </div>
       )}
 

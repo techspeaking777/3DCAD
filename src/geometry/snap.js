@@ -136,7 +136,10 @@ export function getGeoSnap(pos,lines,circles,arcs,excludePt,allowTan=false,splin
       if (d<sd&&d<bestDist){bestDist=d;best={...pt}}
     }
     const angle=norm2pi(Math.atan2(pos.y-arc.cy,pos.x-arc.cx))
-    if (angleOnArc(angle,arc.startAngle,arc.endAngle)) {
+    // Near an end the end point wins (as for lines) — the cursor is almost ON
+    // the curve there, so "on the arc" used to beat it and leave a tiny gap.
+    const nearEnd=Math.hypot(pos.x-ePts[0].x,pos.y-ePts[0].y)<sd||Math.hypot(pos.x-ePts[1].x,pos.y-ePts[1].y)<sd
+    if (!nearEnd&&angleOnArc(angle,arc.startAngle,arc.endAngle)) {
       const dte=Math.abs(Math.hypot(pos.x-arc.cx,pos.y-arc.cy)-arc.r)
       if (dte<ld&&dte<bestDist) {
         const sx=arc.cx+arc.r*Math.cos(angle),sy=arc.cy+arc.r*Math.sin(angle)

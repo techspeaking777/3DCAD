@@ -1305,11 +1305,21 @@ const Viewport3D = forwardRef(function Viewport3D(props, ref) {
       if (!solid.group?.userData?.isReplicadSolid) return
       solid.group.traverse(obj => {
         if (!obj.material) return
-        if (obj.userData?.isSolidEdge) obj.material.depthTest = !xray
+        if (obj.userData?.isSolidEdge) {
+          // X-ray inside a sketch: the see-through edges go faint so the lines
+          // being drawn stay the strong ones.
+          const m = obj.material
+          if (obj.userData.edgeOpacity === undefined) obj.userData.edgeOpacity = m.opacity ?? 1
+          m.depthTest = !xray
+          const faint = xray && sketchMode
+          m.transparent = faint || obj.userData.edgeOpacity < 1
+          m.opacity = faint ? 0.22 : obj.userData.edgeOpacity
+          m.needsUpdate = true
+        }
         else if (obj.isMesh) { obj.material.opacity = xray ? 0.12 : 0.9; obj.material.depthWrite = !xray }
       })
     })
-  }, [xray, solids])
+  }, [xray, solids, sketchMode])
 
   // ── sketch mode: white background, grid follows the GRID toolbar toggle ───
 

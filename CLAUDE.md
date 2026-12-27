@@ -67,7 +67,7 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 - **Shared live preview**: Extrude/Revolve/Loft/Sweep/Spring all use ONE slot (`showExtrudeSolidPreview`, outside `solidsGroup`). An effect may only hide it when it owns the session. Cut variants are red and glow targets red (`highlightJoinMembers`).
 - **Move/Rotate Copy** (`addCopyAsOwnBody`): the copy is its own body + tree row — own groupId, own clones of the source's cuts/fillets/shells (`… Copy`), its own transform; joins/mirrors/imports/pattern copies come in as a fixed STEP shape. Old files' copies still share the source's group.
 - **Move gizmo** is a fixed world size; handles are click-then-move. **Snap Move / Set Pivot**: a circle/arc centre snap also outlines that edge in orange (`ring` on the `getEdgeSnapCandidates` candidate, drawn by `drawSnapMoveOverlay`; P1's ring stays lit in step 2).
-- **X-ray** (X): view-only, never saved. **Model health** (Ctrl+Shift+H, `ModelHealthPanel`, worker `shapeHealth`): dev view of faces/edges/validity — use it when a simple part has too many faces.
+- **X-ray** (X): view-only, never saved. Inside a sketch the see-through body edges go faint (opacity 0.22) so drawn lines stand out. **Model health** (Ctrl+Shift+H, `ModelHealthPanel`, worker `shapeHealth`): dev view of faces/edges/validity — use it when a simple part has too many faces.
 
 ## Sketch
 
@@ -83,6 +83,7 @@ Tool modules (pure JS) in `src/tools/`: history, saveLoad (save/load, DXF), extr
 - **Typed line segments**: Enter with typed LENGTH/ANGLE not yet locked (segments after the first type on the page, not the box) locks them; otherwise Enter finishes the chain (both apps). Tab in a size box (WIDTH/HEIGHT/LENGTH/ANGLE) stops propagation and syncs `focusField` (focus/blur handlers). Undo/redo mid-line runs `restoreSketch` (both apps): the chain's start point follows the restored sketch.
 - **Scale's still point** (both apps) snaps like a line end: snap marker, guide lines (`applyTracking`) and a ghost of the result; the click uses the same point.
 - **Origin snap** (both apps, `geometry/snap.js` `snapOrigin`): `getGeoSnap` returns `type:'origin'` within snap distance (beats on-line/on-circle snaps, but not a nearer point snap off the origin; red target + ORIGIN marker in `drawLineIndicator`) and `applyTracking` always adds the origin as a guide-line point. App3D sets it per sketch (`setSnapOrigin`): 0,0 on sketch planes; on a face, the world origin projected onto it, only if inside the face's reference loops (`pointInLoops`), else none.
+- **Arc ends beat on-arc**: within snap distance of an arc end, getGeoSnap skips the on-arc/tangent snap (as lines do), so a line lands exactly on the end.
 - **Shift guide-lock** (`alignLock`, honoured in `computeEnd`). **Finish line/spline**: Enter, double-click or right-click (a right-DRAG >5 px orbits instead, `rightDownRef`).
 - **Tracking points** clear when `sketchMode` ends.
 - **Text on text** is refused (`textOverlapsText`, `TEXT_ON_TEXT_MSG`, both apps) — a second click on placed words used to double them.

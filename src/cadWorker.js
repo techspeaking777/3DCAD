@@ -119,6 +119,9 @@ function askHelper(job) {
 // build as before) = checkJoin in the helper too, under its own time limit
 // (over it, the join is kept unchecked). Returns { shape, suspect }.
 const JOIN_CHECK_LIMIT_MS = 10000
+// The exact redo of an invalid join takes ~7 s on a fast computer, 15+ on a busy
+// one or a Chromebook — over a tight limit the broken body was simply kept.
+const JOIN_EXACT_LIMIT_MS = 30000
 async function fuseJoinTimed(shapes, check) {
   const data = shapes.map(s => s.serialize())
   for (const safe of [false, true]) {
@@ -133,7 +136,7 @@ async function fuseJoinTimed(shapes, check) {
     // fuzzy, in the helper; kept only if sound (redoJoinExact). Old joins too —
     // the invalid body was never right (its volume was off as well).
     if (!shapeIsValid(shape)) {
-      const x = await askHelper({ type:'joinExact', params:{ shapes:data }, limitMs: JOIN_CHECK_LIMIT_MS })
+      const x = await askHelper({ type:'joinExact', params:{ shapes:data }, limitMs: JOIN_EXACT_LIMIT_MS })
       if (x.data) { diag('join invalid — redone exact', x.fuzzy ? 'fuzzy ' + x.fuzzy : ''); shape.delete(); shape = deserializeShape(x.data); return { shape, suspect } }
       diag('join exact redo failed', x.timedOut ? 'timed out' : '')
     }
@@ -2102,6 +2105,21 @@ self.onmessage = async function(e) {
         finally { try { s.delete() } catch { /* freed */ } }
       }
       self.postMessage({ type:'result', id, centers })
+      return
+    }
+    // Which bodies a cut removes material from (deleting a Join moves the cuts
+    // made on it onto the parts they really cut). A failed test counts as a hit.
+    if (type==='cutHits') {
+      const hits = []
+      for (const sid of params.solidIds || []) {
+        const target = shapeStore.get(sid)
+        if (!target || target.isNull) continue
+        let tool = null
+        try { tool = buildCutShape(params.cut, target); if (overlapOf(target, tool) > 1e-3) hits.push(sid) }
+        catch (err) { diag('cutHits test failed', err?.message || err); hits.push(sid) }
+        finally { freeShapes(tool) }
+      }
+      self.postMessage({ type:'result', id, hits })
       return
     }
     // What kind of face is at a point on a body (Extrude's To face: a flat face

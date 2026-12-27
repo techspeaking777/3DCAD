@@ -32,6 +32,7 @@ import { cadEngine } from './cadEngine.js'
 import ReplayPanel from './tools/ReplayPanel.jsx'
 import { SmartStepBar } from './ui/StepRibbon.jsx'
 import { featureNeeds, isBodyOwner, baseFeatureOf } from './tools/featureDeps.js'
+import { buildBodyTree } from './tools/bodyTree.js'
 import { replicadMeshToThree } from './cadMesh.js'
 import { smoothMeshAsync } from './tools/smoothClient.js'
 import { traceContours, loadImageToCanvas, contoursToLines } from './tools/traceImage.js'
@@ -1355,8 +1356,12 @@ function CutoutGlyph({ color='#7fa8cc' }) {
   )
 }
 
-function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onToggleVisible, onDelete, onRename, onEditDepth, onEditExtent, onEditFilletRadius, onEditShellThickness, onEditSmooth, onEditLoft, onEditPattern, onTogglePatternVisible, hiddenSolidIds, onToggleBodyVisible, onConvertSketch, onPatternCutout, hasSolids, brokenFeatures }) {
+function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onToggleVisible, onDelete, onRename, onEditDepth, onEditExtent, onEditFilletRadius, onEditShellThickness, onEditSmooth, onEditLoft, onEditPattern, onTogglePatternVisible, hiddenSolidIds, onToggleBodyVisible, onConvertSketch, onPatternCutout, hasSolids, brokenFeatures, pickedSolidIds, onHoverBody, onPickBody }) {
   const [editingName, setEditingName] = useState(null)
+  // BODIES (grouped by body, buildBodyTree) or HISTORY (the flat list, in the order made).
+  const [view, setView] = useState(() => { try { return localStorage['retrocad.treeView'] === 'history' ? 'history' : 'bodies' } catch { return 'bodies' } })
+  const pickView = v => { setView(v); try { localStorage['retrocad.treeView'] = v } catch { /* private mode */ } }
+  const [fold, setFold] = useState({})   // feature id → true open / false folded (else the default)
   const [hoverName, setHoverName] = useState(null)   // row whose name shows the rename cue
 
   // A grouped (multi-body) cutout is several features under the hood (one per
@@ -1375,37 +1380,39 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
   })
   const groupSize = f => f.groupId ? features.filter(g => g.groupId === f.groupId).length : 1
 
-  return (
-    <div style={{
-      width: 220, minWidth: 220, background: '#1a1a2e',
-      borderLeft: '1px solid #2a2a4a', display: 'flex', flexDirection: 'column',
-      fontFamily: 'monospace', fontSize: 12, overflowY: 'auto',
-      userSelect: 'none',
-    }}>
-      {/* Header */}
-      <div style={{
-        padding: '8px 12px', background: '#141428', color: '#dce8ff',
-        fontSize: 11, fontWeight: 'bold', letterSpacing: '0.08em',
-        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
-        borderBottom: '1px solid #2a2a4a', flexShrink: 0,
-      }}>
-        <span>FEATURE TREE</span>
-        <span style={{color:'#5a6b85', fontWeight:'normal'}}>
-          {displayFeatures.length} item{displayFeatures.length!==1?'s':''}
-        </span>
-      </div>
+  // Bodies view. Default fold: a Join starts open (its parts show), joined parts
+  // and other bodies with more than 3 steps start folded; a row holding a picked body or the active sketch always opens.
+  const bodyTree = view === 'bodies' ? buildBodyTree(features) : null
+  const renderBodies = () => {
+    const holds = (n, test) => test(n) || n.children.some(c => holds(c, test))
+    const out = []
+    const walk = (n, depth, keyPath, inJoin) => {
+      const kids = n.children
+      const forced = kids.some(c => holds(c, x => (pickedSolidIds?.includes(x.feat.solidId) && !x.feat.joinedInto) || x.feat.id === activeSketchId))
+      const open = kids.length > 0 && (forced || (fold[n.feat.id] ?? !(inJoin || (kids.length > 3 && n.feat.operation !== 'join'))))
+      const kidBroken = kids.length > 0 && !open && kids.some(c => holds(c, x => brokenFeatures?.has(x.feat.id)))
+      const key = keyPath + '/' + n.feat.id
+      out.push(renderRow(n.feat, { tree: true, depth, key, hasKids: kids.length > 0, open, kidBroken, alsoCuts: n.alsoCuts,
+        onToggle: () => setFold(f => ({ ...f, [n.feat.id]: !open })) }))
+      if (!open) return
+      let labelled = false
+      for (const c of kids) {
+        if (c.tag && !labelled) {   // steps made on a Join's joined body, after its parts
+          labelled = true
+          out.push(<div key={key + '/after'} style={{padding:`5px 10px 2px ${30 + (depth + 1) * 14}px`, color:'#5a6b85', fontSize:9, letterSpacing:'0.08em'}}>{c.tag.toUpperCase()}</div>)
+        }
+        walk(c, depth + 1, key, n.feat.operation === 'join')
+      }
+    }
+    for (const n of bodyTree.roots) walk(n, 0, '', false)
+    if (bodyTree.sketches.length) {
+      out.push(<div key="__sk" style={{padding:'8px 10px 3px', color:'#5a6b85', fontSize:10, letterSpacing:'0.08em'}}>SKETCHES</div>)
+      for (const sk of bodyTree.sketches) out.push(renderRow(sk, { tree: true, key: 'sk/' + sk.id }))
+    }
+    return out
+  }
 
-      {/* Empty state */}
-      {displayFeatures.length === 0 && (
-        <div style={{margin:12, padding:'20px 12px', color:'#5a6b85', textAlign:'center',
-          fontSize:11, letterSpacing:'0.04em', border:'1px dashed #2a2a4a', borderRadius:4}}>
-          No features yet.<br/>Click EXTRUDE, then<br/>a sketch plane, to start.
-        </div>
-      )}
-
-      {/* Feature list */}
-      <div style={{flex:1, padding:'4px 0'}}>
-        {displayFeatures.map((feat, idx) => {
+  const renderRow = (feat, opt = {}) => {
           const isActiveSketch = feat.id === activeSketchId
           const isSketch = feat.type === 'sketch'
           const isExtrude = feat.type === 'extrude'
@@ -1462,21 +1469,35 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
           const brokenReason = brokenFeatures?.get(feat.id)
             || (isPattern ? patternCopies.map(c => brokenFeatures?.get(c.id)).find(Boolean) : null)
             || (feat.groupId ? features.filter(f => f.groupId === feat.groupId).map(f => brokenFeatures?.get(f.id)).find(Boolean) : null)
-          const itemBg = brokenReason ? '#ff6b6b18' : isActiveSketch ? '#4FC3F722' : 'transparent'
-          const borderLeft = `3px solid ${isActiveSketch ? '#4FC3F7' : rowColor + '55'}`
+          // Picked in 3D by a body-picking tool (Join, Mirror, Export…): lit green.
+          const isPicked = isBodyOwner && !!pickedSolidIds?.includes(feat.solidId)
+          const itemBg = brokenReason ? '#ff6b6b18' : isPicked ? '#4caf5030' : isActiveSketch ? '#4FC3F722' : 'transparent'
+          const borderLeft = `3px solid ${isPicked ? '#4caf50' : isActiveSketch ? '#4FC3F7' : rowColor + '55'}`
+          const depth = opt.depth || 0
 
           return (
-            <div key={feat.id}
-              title={brokenReason || (isLocked ? `Part of ${features.find(f=>f.id===feat.joinedInto)?.name || 'a Join'} — edit it here and the Join updates` : feat.patternStep ? 'A pattern copy — edit the original and every copy follows' : undefined)}
+            <div key={opt.key || feat.id}
+              onMouseEnter={isBodyOwner ? () => onHoverBody?.(feat.solidId) : undefined}
+              onMouseLeave={isBodyOwner ? () => onHoverBody?.(null) : undefined}
+              onClick={isBodyOwner && onPickBody ? () => onPickBody(feat.solidId) : undefined}
+              title={brokenReason || (opt.alsoCuts ? `Also cuts ${opt.alsoCuts.join(', ')} — editing or deleting it changes them all` : null) || (isLocked ? `Part of ${features.find(f=>f.id===feat.joinedInto)?.name || 'a Join'} — edit it here and the Join updates` : feat.patternStep ? 'A pattern copy — edit the original and every copy follows' : undefined)}
               style={{
               borderLeft, background: itemBg,
-              padding: '6px 10px 6px 8px',
+              padding: `6px 10px 6px ${8 + depth * 14}px`,
               borderBottom: '1px solid #2a2a4a',
+              outline: isPicked ? '1px solid #4caf5088' : 'none', outlineOffset: -1,
               opacity: isLocked ? 0.75 : 1,
-              cursor: isSketch ? 'pointer' : 'default',
+              cursor: isSketch || (isBodyOwner && onPickBody) ? 'pointer' : 'default',
             }}>
               {/* Feature header row */}
               <div style={{display:'flex', alignItems:'center', gap:6}}>
+                {/* Fold arrow (Bodies view) */}
+                {opt.tree && (opt.hasKids
+                  ? <button title={opt.open ? 'Fold' : 'Unfold'} aria-label={(opt.open ? 'Fold ' : 'Unfold ') + feat.name}
+                      onClick={e => { e.stopPropagation(); opt.onToggle() }}
+                      style={{background:'none', border:'none', cursor:'pointer', padding:0, width:12, flexShrink:0,
+                        color:'#8fa0b8', fontSize:10, fontFamily:'monospace'}}>{opt.open ? '▾' : '▸'}</button>
+                  : <span style={{width:12, flexShrink:0}}/>)}
                 {/* Icon */}
                 <span style={{display:'flex', alignItems:'center', gap:3, flexShrink:0}}>
                   <RowIcon kind={rowKind} color={rowColor}/>
@@ -1515,7 +1536,7 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
                     onMouseLeave={()=>setHoverName(h=>h===feat.id?null:h)}
                     onDoubleClick={()=>setEditingName(feat.id)}
                   >
-                    {brokenReason && '⚠ '}{feat.name}
+                    {(brokenReason || opt.kidBroken) && '⚠ '}{feat.name}
                   </span>
                 )}
 
@@ -1925,7 +1946,43 @@ function FeatureTree({ features, activeSketchId, sketchMode, onEditSketch, onTog
               )}
             </div>
           )
-        })}
+  }
+
+  return (
+    <div style={{
+      width: 220, minWidth: 220, background: '#1a1a2e',
+      borderLeft: '1px solid #2a2a4a', display: 'flex', flexDirection: 'column',
+      fontFamily: 'monospace', fontSize: 12, overflowY: 'auto',
+      userSelect: 'none',
+    }}>
+      {/* Header */}
+      <div style={{
+        padding: '8px 12px', background: '#141428', color: '#dce8ff',
+        fontSize: 11, fontWeight: 'bold', letterSpacing: '0.08em',
+        display: 'flex', alignItems: 'center', justifyContent: 'space-between',
+        borderBottom: '1px solid #2a2a4a', flexShrink: 0,
+      }}>
+        <span>FEATURE TREE</span>
+        <span style={{display:'flex', border:'1px solid #2a2a4a', borderRadius:3, overflow:'hidden', fontWeight:'normal'}}>
+          {[['bodies','BODIES','Grouped by body — each body with its own steps'],['history','HISTORY','Everything in the order it was made']].map(([v, label, tip]) => (
+            <button key={v} title={tip} onClick={() => pickView(v)}
+              style={{background: view === v ? '#2a2a4a' : 'transparent', color: view === v ? '#dce8ff' : '#5a6b85',
+                border:'none', padding:'2px 6px', fontSize:9, fontFamily:'monospace', letterSpacing:'0.06em', cursor:'pointer'}}>{label}</button>
+          ))}
+        </span>
+      </div>
+
+      {/* Empty state */}
+      {displayFeatures.length === 0 && (
+        <div style={{margin:12, padding:'20px 12px', color:'#5a6b85', textAlign:'center',
+          fontSize:11, letterSpacing:'0.04em', border:'1px dashed #2a2a4a', borderRadius:4}}>
+          No features yet.<br/>Click EXTRUDE, then<br/>a sketch plane, to start.
+        </div>
+      )}
+
+      {/* Feature list */}
+      <div style={{flex:1, padding:'4px 0'}}>
+        {view === 'history' ? displayFeatures.map(f => renderRow(f)) : renderBodies()}
       </div>
     </div>
   )
@@ -8454,9 +8511,13 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   // Toggles `solidId` into/out of mirror3dSel — only while still on step 1
   // and only for a solid that resolves to a valid, non-mirror body owner.
+  // A body-pick handler's hit: a viewport click (raycast) or a Feature tree row
+  // click passing {solidId} (onPickBody) — both pick the same way.
+  const bodyHitOf = e => e?.solidId != null ? { solidId: e.solidId } : viewport3dRef.current?.raycastSolidFace(e.clientX, e.clientY)
+
   function handleMirror3DBodyClick(e) {
     if (tool!=='mirror3d' || mirror3dSelectionDone) return
-    const hit = viewport3dRef.current?.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId==null) return
     const feat = baseFeatureForSolid(hit.solidId)
     if (!feat) return
@@ -8632,7 +8693,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   // already use (extrude/revolve/loft/mirror/join all qualify).
   function handleMoveCopy3DBodyClick(e) {
     if (tool !== 'movecopy3d' || moveCopy3dSel != null) return
-    const hit = viewport3dRef.current?.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId==null) return
     const feat = baseFeatureForSolid(hit.solidId)
     if (!feat) return
@@ -9178,7 +9239,7 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   function handlePattern3DBodyClick(e) {
     if (tool !== 'pattern3d' || pattern3dSel != null) return
-    const hit = viewport3dRef.current?.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId==null) return
     const feat = baseFeatureForSolid(hit.solidId)
     if (!feat) return
@@ -9566,7 +9627,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   // Feature-Tree-row click handler did it.
   function handleJoin3DBodyClick(e) {
     if (tool !== 'join3d') return
-    const hit = viewport3dRef.current?.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId==null) return
     const feat = baseFeatureForSolid(hit.solidId)
     // A join's own result is a valid Join3D member too (join-of-join) — same
@@ -9719,7 +9780,7 @@ const App3D = forwardRef(function App3D(props, ref) {
 
   function handleSubtractBodyClick(e) {
     if (tool !== 'subtract3d' || subtractBusy) return
-    const hit = viewport3dRef.current?.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId == null) return
     const feat = baseFeatureForSolid(hit.solidId)
     if (!feat) return
@@ -14297,12 +14358,13 @@ const App3D = forwardRef(function App3D(props, ref) {
     }
 
     if (feat.operation === 'join') {
-      // Un-join: restore each member to its own independent, editable solid,
-      // and auto-delete anything built on top of the joined result since —
-      // confirmed with the user — a fillet/cutout/mirror targeting the fused
-      // body doesn't have a well-defined meaning once it's un-merged. One
-      // level deep only, same pragmatic depth limit as Mirror3D's own cascade.
-      const dependentIds = features.filter(f => f.solidId === feat.solidId && f.id !== feat.id).map(f => f.id)
+      // Un-join: restore each member to its own independent, editable solid.
+      // Cutouts made on the joined body move onto the parts they really cut
+      // (worker cutHits; several parts → one grouped cut); fillets, shells and
+      // smooth were on the joined shape's own edges/faces, so they go — named in
+      // a message (Ctrl+Z brings them back).
+      const dependents = features.filter(f => f.solidId === feat.solidId && f.id !== feat.id)
+      const dependentIds = dependents.map(f => f.id)
       // Non-mirror members first: a mirror member's source can be ANOTHER
       // member of this same join (e.g. joining an extrusion to its own
       // mirror) — that source won't be back in `solids` until its own turn
@@ -14332,10 +14394,37 @@ const App3D = forwardRef(function App3D(props, ref) {
         }
       }
 
+      // Move the joined body's cuts onto the restored parts they cut.
+      const memberSolidIds = restored.map(r => r.id)
+      const moved = new Map()   // cut id → [cut copies on parts]
+      for (const cut of dependents.filter(f => f.operation === 'cutout')) {
+        let hits = []
+        try { hits = (await cadEngine.cutHits({ cut: buildCutWorkerParams(cut), solidIds: memberSolidIds })).hits || [] }
+        catch (err) { console.error('cutHits failed', err) }
+        const groupId = cut.groupId || (hits.length > 1 ? `grp-${cut.id}` : undefined)
+        moved.set(cut.id, hits.map((sid, k) => ({ ...cut, id: k ? `${cut.id}-${k}` : cut.id, solidId: sid, ...(groupId ? { groupId } : {}) })))
+      }
+      const nextFeatures = features
+        .filter(f => f.id !== featureId)
+        .flatMap(f => moved.has(f.id) ? moved.get(f.id) : dependentIds.includes(f.id) ? [] : [f])
+        .map(f => allMembers.some(m => m.id === f.id) ? { ...f, joinedInto: undefined } : f)
+      const cutParts = new Set([...moved.values()].flat().map(c => c.solidId))
+      for (let i = 0; i < restored.length; i++) {
+        if (!cutParts.has(restored[i].id)) continue
+        try {
+          const meshData = await rebuildSolidChain(restored[i], {}, nextFeatures, [...solids, ...restored])
+          restored[i] = { ...restored[i], group: replicadMeshToThree(meshData, restored[i].color, restored[i].id) }
+        } catch (err) { console.error('Un-join cut replay failed for', restored[i].id, err) }
+      }
+      const lost = dependents.filter(f => !(moved.get(f.id)?.length))
+      if (lost.length) {
+        const names = lost.map(f => f.name).join(', ')
+        setCadError(`${names} ${lost.length > 1 ? 'were' : 'was'} on the joined shape, so ${lost.length > 1 ? 'they were' : 'it was'} removed — Ctrl+Z brings ${lost.length > 1 ? 'them' : 'it'} back.`)
+        setTimeout(() => setCadError(null), 8000)
+      }
+
       setSolids(prev => [...prev.filter(s => s.id !== feat.solidId), ...restored])
-      setFeatures(prev => prev
-        .filter(f => f.id !== featureId && !dependentIds.includes(f.id))
-        .map(f => allMembers.some(m => m.id === f.id) ? { ...f, joinedInto: undefined } : f))
+      setFeatures(nextFeatures)
       return
     }
 
@@ -14458,7 +14547,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   function handleExportSTLClick(e) {
     if (tool !== 'exportstl') return
     const vp = viewport3dRef.current; if (!vp) return
-    const hit = vp.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId == null) return
     setExportSTLSel(prev =>
       prev.includes(hit.solidId) ? prev.filter(id => id !== hit.solidId) : [...prev, hit.solidId])
@@ -14569,7 +14658,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   function handleExportSTEPClick(e) {
     if (tool !== 'exportstep') return
     const vp = viewport3dRef.current; if (!vp) return
-    const hit = vp.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId == null) return
     setExportSTEPSel(prev =>
       prev.includes(hit.solidId) ? prev.filter(id => id !== hit.solidId) : [...prev, hit.solidId])
@@ -14661,10 +14750,36 @@ const App3D = forwardRef(function App3D(props, ref) {
   function handleColorClick(e) {
     if (tool !== 'color') return
     const vp = viewport3dRef.current; if (!vp) return
-    const hit = vp.raycastSolidFace(e.clientX, e.clientY)
+    const hit = bodyHitOf(e)
     if (!hit || hit.solidId == null) return
     setColorSel(prev =>
       prev.includes(hit.solidId) ? prev.filter(id => id !== hit.solidId) : [...prev, hit.solidId])
+  }
+
+  // Feature tree ↔ 3D: the bodies the live body-picking tool has picked (their
+  // rows light green), and a row click picks through the same handler as a
+  // viewport click (bodyHitOf). No picking tool → rows don't pick.
+  const solidOfFeat = id => features.find(f => f.id === id)?.solidId
+  function treePickedSolidIds() {
+    switch (tool) {
+      case 'join3d': return joinSel.map(solidOfFeat)
+      case 'subtract3d': return [subtractTargetId, ...subtractToolIds].filter(Boolean).map(solidOfFeat)
+      case 'mirror3d': return mirror3dSel.map(s => s.solidId)
+      case 'movecopy3d': return moveCopy3dSel != null ? [moveCopy3dSel] : []
+      case 'pattern3d': return pattern3dSel != null ? [pattern3dSel] : []
+      case 'exportstl': return exportSTLSel
+      case 'exportstep': return exportSTEPSel
+      case 'color': return colorSel
+      default: return null
+    }
+  }
+  const TREE_PICKERS = { join3d: handleJoin3DBodyClick, subtract3d: handleSubtractBodyClick, mirror3d: handleMirror3DBodyClick,
+    movecopy3d: handleMoveCopy3DBodyClick, pattern3d: handlePattern3DBodyClick, exportstl: handleExportSTLClick,
+    exportstep: handleExportSTEPClick, color: handleColorClick }
+  const treePickBody = TREE_PICKERS[tool] && !sketchMode ? solidId => TREE_PICKERS[tool]({ solidId }) : null
+  function treeHoverBody(solidId) {
+    const vp = viewport3dRef.current; if (!vp) return
+    if (solidId == null) vp.clearSolidHover(); else vp.hoverSolid(solidId)
   }
 
   // Keeps every currently-selected body glowing in the 3D view, live as the
@@ -18310,6 +18425,9 @@ const App3D = forwardRef(function App3D(props, ref) {
         onPatternCutout={startCutoutPattern}
         brokenFeatures={brokenFeatures}
         hasSolids={solids.length > 0}
+        pickedSolidIds={treePickedSolidIds()}
+        onPickBody={treePickBody}
+        onHoverBody={sketchMode ? null : treeHoverBody}
       />
 
       {/* Hidden file input */}

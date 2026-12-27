@@ -41,7 +41,8 @@ function ownProblems(r) {
   // 'slow step' entries are timings (one heavy step over 1 s), not fallbacks —
   // they're listed in the row's detail, not as problems.
   const kinds = {}
-  for (const d of r.fallbacks || []) if (d.kind !== 'slow step') kinds[d.kind] = (kinds[d.kind] || 0) + 1
+  // The detail shows when it says why (e.g. 'timed out') — short ones only.
+  for (const d of r.fallbacks || []) if (d.kind !== 'slow step') { const k = d.detail && d.detail.length <= 30 ? `${d.kind} (${d.detail})` : d.kind; kinds[k] = (kinds[k] || 0) + 1 }
   for (const [k, n] of Object.entries(kinds)) p.push(['amber', `fallback: ${k}${n > 1 ? ' ×' + n : ''}`])
   if (r.totalMs > SLOW_MS) p.push(['amber', `slow: ${(r.totalMs / 1000).toFixed(1)} s`])
   p.push(...(r.drawing?.problems || []))

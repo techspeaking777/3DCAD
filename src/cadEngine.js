@@ -57,7 +57,7 @@ class CadEngine {
 
       this._worker.onmessage = (e) => {
         const { type, id, faces, edges, stlBlob, stepBlob, dxfData, orthoViews, soften, softenEdges, filletEdges, filletMax, snapshots, restored, health, diagnostics, cleared, relocated, centers, faceKind, message } = e.data
-        const { chain, filletPartial, joinFlawed, joinSuspect, stepTexts } = e.data
+        const { chain, filletPartial, joinFlawed, joinSuspect, stepTexts, hits } = e.data
 
         if (type === 'ready') {
           this._ready = true
@@ -114,6 +114,7 @@ class CadEngine {
             relocated ? { relocated } :
             centers ? { centers } :
             faceKind !== undefined ? { faceKind } :
+            hits ? { hits } :
             { faces, edges, ...(soften ? { soften } : {}), ...(filletPartial ? { filletPartial } : {}), ...(joinFlawed ? { joinFlawed } : {}), ...(joinSuspect ? { joinSuspect } : {}) }
           )
         } else if (type === 'error') {
@@ -224,6 +225,12 @@ class CadEngine {
   async faceKind(params) {
     return this._send('faceKind', params)
   }
+
+  /** Which stored bodies a cut removes material from — params {cut (cut worker params), solidIds}. Resolves {hits:[solidId,...]}. */
+  async cutHits(params) {
+    return this._send('cutHits', params)
+  }
+
 
   async shapeHealth(params) {
     return this._send('shapeHealth', params)

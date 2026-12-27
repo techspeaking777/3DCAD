@@ -1247,6 +1247,17 @@ function OffsetDistanceField({ color, value, onChange, onUse, label='OFFSET', un
 // reads as the same "thing" as its toolbar button rather than a separately
 // invented palette. Revolve has no toolbar button of its own (triggered via
 // the Axis tool inside a sketch), so it shares Extrude's gold.
+// New bodies cycle through these (extrudeColor). No red (cuts) or green (picks).
+const BODY_PALETTE = ['#3a7bd5', '#ff8a3d', '#26a69a', '#f4c430', '#9c6ade', '#ec6fa5', '#4fc3f7', '#a1887f']
+
+function leastUsedBodyColor(features) {
+  const used = new Map(BODY_PALETTE.map(c => [c, 0]))
+  for (const f of features) if (isBodyOwner(f) && !f.joinedInto && !f.patternStep && used.has(f.color)) used.set(f.color, used.get(f.color) + 1)
+  let best = BODY_PALETTE[0]
+  for (const c of BODY_PALETTE) if (used.get(c) < used.get(best)) best = c
+  return best
+}
+
 function featureOpColor(feat) {
   if (feat.type === 'sketch') return '#4FC3F7'
   if (feat.type === 'fillet') return '#A470F2'
@@ -2090,7 +2101,6 @@ const App3D = forwardRef(function App3D(props, ref) {
   const [springOffsetDistLocked,setSpringOffsetDistLocked]=useState(false)  // see extrudeOffsetDistLocked's comment
 
   const hiddenEditSolidRef=useRef(null)   // solid parked here while its sketch is being edited
-  const [extrudeColor]=useState('#3a7bd5')
   const [colorSel, setColorSel] = useState([])   // [solidId, ...] accumulated picks, "color" tool
   const colorPanelDrag = useDraggablePanel()
   const [cachedProfiles,setCachedProfiles]=useState([])
@@ -2241,6 +2251,10 @@ const App3D = forwardRef(function App3D(props, ref) {
   // features: ordered list of {type:'sketch'|'extrude', id, name, ...}
   // sketches hold their own geometry; working arrays are the active sketch buffer
   const [features,setFeatures]=useState([])
+  // A new body's colour: the palette colour used least by the bodies on screen
+  // (ties → palette order), so neighbouring parts and Feature tree dots differ.
+  // Previews use it too. Red stays for cuts, green for picks.
+  const extrudeColor = leastUsedBodyColor(features)
   // The latest features/solids, for slow commits that check after an await
   // whether what they worked on is still there unchanged (joinStillValid).
   const liveFeaturesRef = useRef(features); liveFeaturesRef.current = features

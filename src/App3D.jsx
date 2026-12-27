@@ -3742,11 +3742,44 @@ const App3D = forwardRef(function App3D(props, ref) {
   // single sketch's buffer and are only shown while sketching). This is what
   // the always-visible SAVE/OPEN toolbar buttons and Ctrl+S (outside sketch
   // mode) use.
-  async function handleSaveProject(){
+  // Local file save conflicts: `fileStampRef` = the file's lastModified after this
+  // tab's own last write. Changed since (another tab saved the same file) → the
+  // `fileConflict` bar (Save as a copy = Save As / Save over it), local autosave off.
+  const fileStampRef = useRef(null)
+  const [fileConflict, setFileConflict] = useState(false)
+  const fileConflictRef = useRef(false)
+  function setFileConflictBoth(v) { fileConflictRef.current = v; setFileConflict(v) }
+  async function stampFile(handle) {
+    try { fileStampRef.current = handle ? (await handle.getFile()).lastModified : null } catch { fileStampRef.current = null }
+  }
+  async function fileChangedElsewhere(handle) {
+    if (!handle || fileStampRef.current == null) return false
+    try { return (await handle.getFile()).lastModified !== fileStampRef.current } catch { return false }
+  }
+  // Writes through an existing handle queue behind autosave, so a tab never
+  // mistakes its own just-finished autosave for another tab's save.
+  // (The chain itself never stays rejected — autosave's links only run on success.)
+  const queueLocal = job => { const p = autosaveChainRef.current.then(job, job); autosaveChainRef.current = p.catch(() => {}); return p }
+  async function handleSaveProject(opts){
+    const force = opts?.force === true   // a click passes its event — only {force:true} saves over
     if (canPickSaveLocation()) {
       try {
-        const { status, handle } = await saveProjectFileAs(features, solids, projectName || 'drawing.trc', projectFileHandleRef.current, props.getSheetData?.(), () => collectShapeSnapshots())
-        if (handle) { projectFileHandleRef.current = handle; updateProjectName(handle.name); markSaved('local') }
+        const existing = projectFileHandleRef.current
+        if (existing) {
+          let r = null
+          await queueLocal(async () => {
+            if (!force && await fileChangedElsewhere(existing)) { r = 'conflict'; return }
+            // (a stale handle falls through to the picker inside saveProjectFileAs)
+            r = await saveProjectFileAs(features, solids, projectName || 'drawing.trc', existing, props.getSheetData?.(), () => collectShapeSnapshots())
+            if (r.handle) await stampFile(r.handle)
+          })
+          if (r === 'conflict') { setFileConflictBoth(true); return }
+          if (r?.handle) { projectFileHandleRef.current = r.handle; setFileConflictBoth(false); updateProjectName(r.handle.name); markSaved('local') }
+          if (r?.status === 'saved' || r?.status === 'downloaded') flashSaved()
+          return
+        }
+        const { status, handle } = await saveProjectFileAs(features, solids, projectName || 'drawing.trc', null, props.getSheetData?.(), () => collectShapeSnapshots())
+        if (handle) { projectFileHandleRef.current = handle; await stampFile(handle); setFileConflictBoth(false); updateProjectName(handle.name); markSaved('local') }
         if (status==='saved'||status==='downloaded') flashSaved()
       } catch (err) {
         setCadError('Save failed: ' + (err.message || String(err)))
@@ -3767,7 +3800,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (canPickSaveLocation()) {
       try {
         const { status, handle } = await saveProjectFileAs(features, solids, projectName || 'drawing.trc', null, props.getSheetData?.(), () => collectShapeSnapshots())
-        if (handle) { projectFileHandleRef.current = handle; updateProjectName(handle.name); markSaved('local') }
+        if (handle) { projectFileHandleRef.current = handle; await stampFile(handle); setFileConflictBoth(false); updateProjectName(handle.name); markSaved('local') }
         if (status==='saved'||status==='downloaded') flashSaved()
       } catch (err) {
         setCadError('Save failed: ' + (err.message || String(err)))
@@ -3857,7 +3890,8 @@ const App3D = forwardRef(function App3D(props, ref) {
   if (import.meta.env.DEV) window.__projectText = () => serializeProject(features, solids, props.getSheetData?.())
   // Dev: open a project from its text (tests reproduce a user's file).
   // Dev: drive cloud open/save against a mocked fetch (save-conflict test).
-  if (import.meta.env.DEV) window.__cloudTest = { open: handleCloudProjectPicked, save: handleCloudSaveClick, login: () => setCloudLoggedIn(true) }
+  if (import.meta.env.DEV) window.__cloudTest = { open: handleCloudProjectPicked, save: handleCloudSaveClick, login: () => setCloudLoggedIn(true),
+    useFile: async h => { projectFileHandleRef.current = h; await stampFile(h) }, saveFile: handleSaveProject }
   if (import.meta.env.DEV) window.__openProjectText = text => { resetAllToolState(); return applyLoadedProject(parseProjectData(JSON.parse(text))) }
   // Dev round-trip test: the project as a real Save writes it (snapshots included), the replay
   // harness, and every body's measurements (volume, faces, edges, validity) for comparing.
@@ -3885,7 +3919,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       if (!res.ok) throw new Error('missing')
       const projectData = parseProjectData(JSON.parse(await res.text()))
       resetAllToolState()
-      projectFileHandleRef.current = null; cloudProjectIdRef.current = null
+      projectFileHandleRef.current = null; setFileConflictBoth(false); cloudProjectIdRef.current = null
       autosaveBaseRef.current = { local: null, cloud: null }
       await applyLoadedProject(projectData)
     } catch { setLoadError('Could not open the lesson\'s starter file.') }
@@ -3951,7 +3985,7 @@ const App3D = forwardRef(function App3D(props, ref) {
     // writable handle), and it's a DIFFERENT file from whatever was saved
     // before — clear the cached handle/cloud-id so the next Save prompts
     // fresh instead of silently overwriting the previous project.
-    projectFileHandleRef.current = null
+    projectFileHandleRef.current = null; setFileConflictBoth(false)
     cloudProjectIdRef.current = null
     cloudOwnerRef.current = null
     setFeedback(null)
@@ -4034,7 +4068,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       const { data, name, owner_id, owner_name, updated_at } = await loadCloudProject(id)
       const projectData = parseProjectData(data)
       resetAllToolState()
-      projectFileHandleRef.current = null
+      projectFileHandleRef.current = null; setFileConflictBoth(false)
       autosaveBaseRef.current = { local: null, cloud: null }
       await applyLoadedProject(projectData)
       cloudOwnerRef.current = (await getAuthState()).email ?? null
@@ -4080,7 +4114,7 @@ const App3D = forwardRef(function App3D(props, ref) {
   }
   useEffect(()=>{
     if (!autosaveOn || showSplash) return
-    const hasFile = !!projectFileHandleRef.current, hasCloud = !!cloudProjectIdRef.current && !cloudConflict
+    const hasFile = !!projectFileHandleRef.current && !fileConflict, hasCloud = !!cloudProjectIdRef.current && !cloudConflict
     if (!hasFile && !hasCloud) return
     const clock = () => new Date().toLocaleTimeString([], { hour:'2-digit', minute:'2-digit' })
     // Each timer serializes at fire time (not on every change — solids churn
@@ -4111,7 +4145,12 @@ const App3D = forwardRef(function App3D(props, ref) {
     if (hasFile) {
       const handle = projectFileHandleRef.current
       timers.push(setTimeout(() => run('local', async data => {
+        if (await fileChangedElsewhere(handle)) {
+          setFileConflictBoth(true)
+          const err = new Error('saved elsewhere'); err.conflict = true; throw err
+        }
         const w = await handle.createWritable(); await w.write(data); await w.close()
+        await stampFile(handle)
       }), 3000))
     }
     if (hasCloud) {
@@ -4119,7 +4158,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       timers.push(setTimeout(() => run('cloud', async data => { await assertSameCloudAccount(); return writeCloud(id, withThumbnail(JSON.parse(data))) }), 10000))
     }
     return () => timers.forEach(clearTimeout)
-  },[features,solids,autosaveOn,showSplash,cloudConflict])
+  },[features,solids,autosaveOn,showSplash,cloudConflict,fileConflict])
 
   // Recovery copy (tools/recovery.js): always on, saved or not, a few seconds
   // after the model changes. An empty project never overwrites it, so New by
@@ -4149,7 +4188,7 @@ const App3D = forwardRef(function App3D(props, ref) {
       const projectData = parseProjectData(JSON.parse(rec.text))
       resetAllToolState()
       updateProjectName(rec.name || null)
-      projectFileHandleRef.current = null; cloudProjectIdRef.current = null; cloudOwnerRef.current = null; setFeedback(null)
+      projectFileHandleRef.current = null; setFileConflictBoth(false); cloudProjectIdRef.current = null; cloudOwnerRef.current = null; setFeedback(null)
       autosaveBaseRef.current = { local: null, cloud: null }
       await applyLoadedProject(projectData)
     } catch { setLoadError('Could not bring back the last model.') }
@@ -16548,6 +16587,19 @@ const App3D = forwardRef(function App3D(props, ref) {
           <span>The CAD engine stopped (the computer may be low on memory). Your work is kept — click Reload, then CONTINUE.</span>
           <button onClick={reloadAfterEngineStop} style={{flex:'none',background:'#fff',color:'#8c2a2a',border:'none',
             borderRadius:6,padding:'6px 14px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Reload</button>
+        </div>
+      )}
+
+      {fileConflict && !engineStopped && (
+        <div role="alert" style={{position:'fixed',top:cloudConflict ? 80 : 16,left:'50%',transform:'translateX(-50%)',
+          background:'#7a4a10',color:'#fff',padding:'10px 18px',borderRadius:8,maxWidth:'min(720px, 92vw)',
+          zIndex:10000,fontFamily:'monospace',fontSize:12,display:'flex',alignItems:'center',gap:12,
+          boxShadow:'0 4px 12px rgba(0,0,0,0.5)'}}>
+          <span>{projectFileHandleRef.current?.name || 'This file'} was saved from another tab after this tab last saved it. Your work here is safe — choose how to save it.</span>
+          <button onClick={() => { setFileConflictBoth(false); handleSaveProjectAs() }} style={{flex:'none',background:'#fff',color:'#7a4a10',border:'none',
+            borderRadius:6,padding:'6px 12px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Save as a copy</button>
+          <button onClick={() => handleSaveProject({ force: true })} style={{flex:'none',background:'transparent',color:'#fff',border:'1px solid #fff',
+            borderRadius:6,padding:'6px 12px',fontFamily:'monospace',fontWeight:'bold',cursor:'pointer'}}>Save over it</button>
         </div>
       )}
 
